@@ -4,12 +4,14 @@ import { basename, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ToolInfo } from "@earendil-works/pi-coding-agent";
-import { Container, Text } from "@earendil-works/pi-tui";
+import { Container, Text, TruncatedText } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 const WORKER_ENV = "PI_PARALLEL_WORKER";
 const CORE_TOOLS = new Set(["read", "grep", "find", "ls", "edit", "write", "bash", "powershell"]);
-const PLANNING_TOOLS = new Set(["read", "grep", "find", "ls", "session_query"]);
+const PLANNING_TOOLS = new Set(["read", "grep", "find", "ls", "session_query", "todo"]);
+const PROGRESS_INTERVAL_MS = 125;
+const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const extensionPath = fileURLToPath(import.meta.url);
 const parallelRequestGuideline = "The user explicitly requested /parallel for this turn. Use the request and the current conversation to construct the optional shared context and at least two independent, self-contained tasks with non-overlapping write scopes. Call parallel to run them before performing the requested work yourself. If the work cannot be split safely or you need clarification, explain or ask instead of running it serially. Summarize the worker results after they finish.";
 
@@ -33,7 +35,16 @@ type Selection = {
   tools: string[];
 };
 type Worker = { file: string; args: string[]; cwd: string; selection: Selection };
-type Progress = { completed: number; total: number; seconds: number; results?: TaskResult[] };
+type WorkerStatus = "running" | TaskResult["status"];
+type Progress = {
+  completed: number;
+  total: number;
+  seconds: number;
+  // Older saved results do not include live timing or worker snapshots.
+  elapsedMs?: number;
+  workerStatuses?: WorkerStatus[];
+  results?: TaskResult[];
+};
 
 export function selectWorkerTools(active: string[], tools: ToolInfo[]) {
   const byName = new Map(tools.map((tool) => [tool.name, tool.sourceInfo]));
@@ -165,26 +176,43 @@ export async function runTasks(
   onProgress?: (progress: Progress) => void,
 ) {
   const started = performance.now();
+  const workerStatuses: WorkerStatus[] = tasks.map(() => "running");
   let completed = 0;
-  const progress = () => ({ completed, total: tasks.length, seconds: Math.floor((performance.now() - started) / 1000) });
+  const progress = () => {
+    const elapsedMs = Math.floor(performance.now() - started);
+    return { completed, total: tasks.length, seconds: Math.floor(elapsedMs / 1000), elapsedMs, workerStatuses: [...workerStatuses] };
+  };
   const update = () => onProgress?.(progress());
-  update();
-  const timer = onProgress ? setInterval(update, 1000) : undefined;
+  const timer = onProgress ? setInterval(update, PROGRESS_INTERVAL_MS) : undefined;
   try {
-    const settled = await Promise.allSettled(tasks.map((task) => runWorker(worker, task, context, signal).finally(() => {
+    update();
+    const settled = await Promise.allSettled(tasks.map(async (task, index) => {
+      const result = await runWorker(worker, task, context, signal).catch((error): TaskResult => ({
+        task, status: "failed", output: errorText(error),
+      }));
+      workerStatuses[index] = result.status;
       completed++;
       update();
-    })));
+      return result;
+    }));
     const results = settled.map((result, index): TaskResult => result.status === "fulfilled"
       ? result.value : { task: tasks[index], status: "failed", output: errorText(result.reason) });
-    return { ...progress(), results };
+    return { ...progress(), workerStatuses: results.map(({ status }) => status), results };
   } finally {
     clearInterval(timer);
   }
 }
 
 function progressText({ completed, total, seconds }: Progress) {
-  return `${completed}/${total} completed · ${seconds}s`;
+  return `${completed}/${total} finished · ${seconds}s`;
+}
+
+function displayText(value: string) {
+  return stripVTControlCharacters(value).replace(/\r\n?/g, "\n").trim();
+}
+
+function compactText(value: string) {
+  return displayText(value).replace(/\s+/g, " ");
 }
 
 export default function parallel(pi: ExtensionAPI) {
@@ -293,17 +321,43 @@ export default function parallel(pi: ExtensionAPI) {
         details,
       };
     },
-    renderCall() { return new Container(); },
-    renderResult({ details }, { expanded, isPartial }, theme, ctx) {
-      const text = ctx.lastComponent instanceof Text ? ctx.lastComponent : new Text("", 0, 0);
-      const failed = details?.results?.filter((result) => result.status === "failed").length ?? 0;
-      const cancelled = details?.results?.filter((result) => result.status === "cancelled").length ?? 0;
-      const status = [details ? progressText(details) : "", failed ? `${failed} failed` : "", cancelled ? `${cancelled} cancelled` : ""].filter(Boolean).join(" · ");
-      const title = theme.fg("toolTitle", theme.bold("parallel"));
-      const lines = expanded ? details?.results?.map(({ task, status, output }, index) =>
-        stripVTControlCharacters(`${index + 1}. [${status}] ${task}\n${output}`)) : undefined;
-      text.setText(`${isPartial ? "⠋ " : ""}${title}  ${theme.fg("muted", status)}${lines?.length ? "\n\n" + lines.join("\n\n") : ""}`);
-      return text;
+    renderCall(args, theme, ctx) {
+      const card = new Container();
+      card.addChild(new Text(theme.fg("toolTitle", theme.bold("parallel")), 0, 0));
+      const shared = typeof args?.context === "string" ? displayText(args.context) : "";
+      if (shared || ctx.argsComplete) {
+        const label = theme.fg("muted", "Shared context:");
+        card.addChild(ctx.expanded && shared
+          ? new Text(`${label}\n${shared}`, 0, 0)
+          : new TruncatedText(`${label} ${compactText(shared) || "none"}`, 0, 0));
+      }
+      return card;
+    },
+    renderResult({ content, details }, { expanded, isPartial }, theme, ctx) {
+      if (!details) {
+        const message = content.flatMap((part) => part.type === "text" ? [displayText(part.text)] : []).join("\n");
+        return new Text(message, 0, 0);
+      }
+
+      const card = new Container();
+      const statuses = details.workerStatuses ?? details.results?.map(({ status }) => status) ?? [];
+      const failed = statuses.filter((status) => status === "failed").length;
+      const cancelled = statuses.filter((status) => status === "cancelled").length;
+      const summary = [progressText(details), failed ? `${failed} failed` : "", cancelled ? `${cancelled} cancelled` : ""].filter(Boolean).join(" · ");
+      const spinner = SPINNER_FRAMES[Math.floor((details.elapsedMs ?? 0) / PROGRESS_INTERVAL_MS) % SPINNER_FRAMES.length];
+      card.addChild(new Text(`${isPartial ? `${theme.fg("accent", spinner)} ` : ""}${theme.fg("muted", summary)}`, 0, 0));
+      const tasks = details.results?.map(({ task }) => task) ?? (Array.isArray(ctx.args?.tasks) ? ctx.args.tasks : []);
+      for (const [index, task] of tasks.entries()) {
+        if (typeof task !== "string") continue;
+        const status = statuses[index] ?? (isPartial ? "running" : "unknown");
+        const tone = status === "success" ? "success" : status === "failed" ? "error" : status === "cancelled" ? "warning" : "muted";
+        const label = `${index + 1}. ${theme.fg(tone, `[${status}]`)}`;
+        const output = details.results?.[index]?.output;
+        card.addChild(expanded
+          ? new Text(`${label} ${displayText(task)}${output ? `\n${displayText(output)}` : ""}`, 0, 0)
+          : new TruncatedText(`${label} ${compactText(task)}`, 0, 0));
+      }
+      return card;
     },
   });
 }

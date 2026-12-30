@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { ExtensionAPI, ExtensionCommandContext, RegisteredCommand, ToolInfo } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, RegisteredCommand, Theme, ToolDefinition, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import parallel, { runTasks, selectWorkerTools, workerArgs } from "../pi-parallel.ts";
 
 const selection = { provider: "example", model: "sample/model", api: "openai-responses", thinking: "high" as const, tools: ["read", "write"] };
@@ -46,16 +47,18 @@ function commandFixture() {
   const notices: string[] = [];
   let idle = true;
   let active = ["parallel"];
+  let definition: ToolDefinition | undefined;
   const ctx = { isIdle: () => idle, ui: { notify: (text: string) => notices.push(text) } } as unknown as ExtensionCommandContext;
   parallel({
     on: (event: string, handler: (...args: unknown[]) => unknown) => handlers.set(event, handler),
     registerCommand: (name: string, command: RegisteredCommand) => commands.set(name, command.handler),
-    registerTool: () => {},
+    registerTool: (tool: ToolDefinition) => { definition = tool; },
     getActiveTools: () => active,
     sendUserMessage: (text: string, options: unknown) => prompts.push({ text, options }),
   } as unknown as ExtensionAPI);
   return {
     prompts, notices,
+    definition: () => definition!,
     setIdle: (value: boolean) => { idle = value; },
     setActive: (value: string[]) => { active = value; },
     send: (args: string) => commands.get("parallel")!(args, ctx),
@@ -80,6 +83,7 @@ test("/parallel forwards natural language for model planning, without allowing s
   assert.match(guideline, /current conversation.*shared context and at least two independent/);
   assert.equal(pi.tool("read"), undefined);
   assert.equal(pi.tool("session_query"), undefined);
+  assert.equal(pi.tool("todo", { action: "create", tasks: [{ subject: "Plan the work" }] }), undefined);
   assert.match(String((pi.tool("bash") as { reason: string }).reason), /Use parallel before/);
   assert.match(String((pi.tool("parallel", { tasks: ["one"] }) as { reason: string }).reason), /at least two/);
   assert.equal(pi.tool("parallel", { context: "versions in the conversation", tasks: ["Test Pi Tiny", "Test BTW"] }), undefined);
@@ -102,6 +106,41 @@ test("/parallel does not start a model turn for an empty request, a busy session
   assert.match(pi.notices[0], /Usage: \/parallel/);
   assert.match(pi.notices[1], /current turn/);
   assert.match(pi.notices[2], /Enable the parallel tool/);
+});
+
+test("the tool card shows the shared plan, changing progress frames and worker statuses", () => {
+  const { renderCall, renderResult } = commandFixture().definition();
+  assert.ok(renderCall && renderResult);
+  const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as unknown as Theme;
+  const args = { context: "Use the shared fixtures.\nDo not modify the existing workspace.", tasks: ["Run the Pi Tiny tests.\nKeep the generated reports out of Git.", "Run the BTW tests."] };
+  const ctx = { args, argsComplete: true, expanded: false } as Parameters<typeof renderCall>[2];
+  const width = 48;
+  const compact = renderCall(args, theme, ctx).render(width);
+  assert.match(compact.join("\n"), /Shared context: Use the shared fixtures/);
+  assert.ok(compact.every((line) => visibleWidth(line) <= width));
+  const full = renderCall(args, theme, { ...ctx, expanded: true }).render(width).map((line) => line.trimEnd()).join("\n");
+  assert.match(full, /Use the shared fixtures\.\nDo not modify the existing workspace\./);
+
+  const renderProgress = (elapsedMs: number, workerStatuses: string[], completed: number, expanded = false) =>
+    renderResult({ content: [], details: { completed, total: 2, seconds: 0, elapsedMs, workerStatuses } },
+      { expanded, isPartial: true }, theme, ctx).render(width);
+  const first = renderProgress(0, ["running", "running"], 0);
+  const next = renderProgress(125, ["success", "running"], 1);
+  assert.match(first[0], /⠋ 0\/2 finished/);
+  assert.match(next[0], /⠙ 1\/2 finished/);
+  assert.match(next[1], /1\. \[success\] Run the Pi Tiny tests/);
+  assert.match(next[2], /2\. \[running\] Run the BTW tests/);
+  assert.ok(next.every((line) => visibleWidth(line) <= width));
+  assert.match(renderProgress(250, ["success", "running"], 1, true).join("\n"), /Keep the generated reports out of Git/);
+
+  const results = [{ task: args.tasks[0], status: "failed", output: "Worker could not start." }];
+  const saved = renderResult({ content: [], details: { completed: 1, total: 1, seconds: 2, results } },
+    { expanded: true, isPartial: false }, theme, ctx).render(width).join("\n");
+  assert.match(saved, /1\/1 finished · 2s · 1 failed/);
+  assert.match(saved, /Worker could not start/);
+  const rejected = renderResult({ content: [{ type: "text", text: "Tool was blocked." }], details: undefined },
+    { expanded: false, isPartial: false }, theme, ctx).render(width).join("\n");
+  assert.match(rejected, /Tool was blocked/);
 });
 
 // Process fixture for lifecycle/JSONL tests. End-to-end checks use the actual Pi CLI.
@@ -134,6 +173,9 @@ if (task.startsWith('hold-')) {
   appendFileSync('order', num + '\n');
   writeFileSync(task + '.done', 'done');
   emit('stop', 'done ' + num + '\u2028계속');
+} else if (task === 'slow-ok') {
+  await delay(450);
+  emit('stop', 'done slow');
 } else if (task === 'error') {
   emit('error', '', 'provider rate limit'); // Pi JSON mode can exit zero for this.
 } else if (task === 'length') {
@@ -178,6 +220,16 @@ test("keeps successful siblings and reports startup errors, assistant failures, 
   const missing = await runTasks({ ...child, file: join(child.cwd, "not-a-command") }, ["ok"]);
   assert.equal(missing.results[0].status, "failed");
   assert.match(missing.results[0].output, /ENOENT/);
+});
+
+test("reports fast workers settling while a slower worker is still running", async (t) => {
+  const updates: Array<{ workerStatuses?: string[]; elapsedMs?: number }> = [];
+  const result = await runTasks(worker(t), ["slow-ok", "error", "ok"], undefined, undefined, (status) => updates.push(status));
+  assert.deepEqual(updates[0].workerStatuses, ["running", "running", "running"]);
+  assert.ok(updates.some(({ workerStatuses }) =>
+    workerStatuses?.[0] === "running" && workerStatuses[1] === "failed" && workerStatuses[2] === "success"));
+  assert.ok(updates.some(({ elapsedMs, workerStatuses }) => (elapsedMs ?? 0) >= 125 && workerStatuses?.[0] === "running"));
+  assert.deepEqual(result.workerStatuses, ["success", "failed", "success"]);
 });
 
 test("propagates cancellation to every live worker and preserves already finished results", async (t) => {

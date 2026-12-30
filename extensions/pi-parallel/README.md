@@ -38,7 +38,7 @@ Workers don't see the parent conversation. Put the common goal, decisions, and c
 
 If the parent has `session_query` active from a file-based Pi extension, the worker loads that extension explicitly and can look up already indexed history in the configured project. Workers aren't saved or indexed as sessions. The current parent turn may not be searchable yet, so pass current decisions explicitly. Extra projects enabled only in the parent's session are not copied into workers. `session-search` is optional; other extensions, extension-only providers, and parent-only authentication overrides are not inherited. A worker that cannot match the parent's model and thinking level fails instead of using a different selection.
 
-Each task returns `{ task, status, output }` in input order. Workers start together without an extension-imposed cap, so use only as many tasks as have meaningful independent work. One failure does not discard the other results. The transcript shows progress in one line; expand the tool result to inspect individual outputs. Cancelling the parent run (Esc in the TUI) stops live workers; it does not undo edits already made.
+Each task returns `{ task, status, output }` in input order. Workers start together without an extension-imposed cap, so use only as many tasks as have meaningful independent work. One failure does not discard the other results. The transcript shows a shared-context preview, elapsed time, and the status of each task while it runs. Expand the tool card to see the full context and task instructions, and to inspect individual outputs after completion. Cancelling the parent run (Esc in the TUI) stops live workers; it does not undo edits already made.
 
 ## Development
 
