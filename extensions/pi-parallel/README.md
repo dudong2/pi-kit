@@ -1,6 +1,6 @@
 # pi-parallel
 
-One Pi tool for independent tasks that are worth running concurrently. Each task runs in a fresh, disposable Pi process using the parent's current model, thinking level, and working directory. There are no agent profiles, skills, extra commands, or concurrency settings.
+One Pi tool for independent tasks that are worth running concurrently. Each task runs in a fresh, disposable Pi process using the parent's current model, thinking level, and working directory. There are no agent profiles, skills, or concurrency settings.
 
 ## Load it
 
@@ -12,7 +12,17 @@ pi -e ./pi-parallel.ts
 
 To keep it loaded, follow the [Pi Kit installation instructions](../../README.md). You can then ask Pi, for example, “Update the installation guide and the configuration reference in parallel, then review the combined diff.”
 
+## Request parallel execution explicitly
+
+```text
+/parallel Run the pi-tiny and pi-btw tests, then compare the results.
+```
+
+Write a normal request; no separator, task list, or `context` argument is required. The main model uses the current conversation to build the shared context and at least two independent worker tasks. It can inspect files while planning, but cannot fall back to executing the work serially before the parallel run. If the work cannot be split safely, it should explain or ask for clarification. Once there are successful worker results, the main model can review them and finish the request.
+
 ## Tool call
+
+The model can still call `parallel` directly on ordinary turns when it finds independent work.
 
 ```js
 parallel({

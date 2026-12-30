@@ -7,7 +7,7 @@ Pi 확장과 앞으로 추가할 리소스를 한곳에서 관리하는 저장�
 | [pi-tiny](extensions/pi-tiny/) | 도구 호출과 결과를 접어 보는 간결한 트랜스크립트 |
 | [pi-session-search](extensions/pi-session-search/) | `session_query`로 프로젝트별 세션과 도구 결과 검색 |
 | [pi-btw](extensions/pi-btw/) | `/btw`로 현재 대화와 별개인 곁질문 열기 |
-| [pi-parallel](extensions/pi-parallel/) | `parallel` 도구로 독립적인 작업을 여러 Pi 프로세스에서 실행 |
+| [pi-parallel](extensions/pi-parallel/) | `/parallel <요청>` 또는 `parallel` 도구로 독립 작업을 여러 Pi 프로세스에서 실행 |
 
 ## 설치
 

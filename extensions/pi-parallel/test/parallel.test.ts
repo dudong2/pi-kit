@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { ToolInfo } from "@earendil-works/pi-coding-agent";
-import { runTasks, selectWorkerTools, workerArgs } from "../pi-parallel.ts";
+import type { ExtensionAPI, ExtensionCommandContext, RegisteredCommand, ToolInfo } from "@earendil-works/pi-coding-agent";
+import parallel, { runTasks, selectWorkerTools, workerArgs } from "../pi-parallel.ts";
 
 const selection = { provider: "example", model: "sample/model", api: "openai-responses", thinking: "high" as const, tools: ["read", "write"] };
 
@@ -37,6 +37,71 @@ test("builds isolated Pi arguments with the provider, full model ID, thinking, a
   assert.ok(value("--extension").endsWith("pi-parallel.ts"));
   assert.equal(args[args.lastIndexOf("--extension") + 1], search);
   assert.ok(workerArgs({ ...selection, tools: [] }).includes("--no-tools"));
+});
+
+function commandFixture() {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  const commands = new Map<string, RegisteredCommand["handler"]>();
+  const prompts: Array<{ text: string; options: unknown }> = [];
+  const notices: string[] = [];
+  let idle = true;
+  let active = ["parallel"];
+  const ctx = { isIdle: () => idle, ui: { notify: (text: string) => notices.push(text) } } as unknown as ExtensionCommandContext;
+  parallel({
+    on: (event: string, handler: (...args: unknown[]) => unknown) => handlers.set(event, handler),
+    registerCommand: (name: string, command: RegisteredCommand) => commands.set(name, command.handler),
+    registerTool: () => {},
+    getActiveTools: () => active,
+    sendUserMessage: (text: string, options: unknown) => prompts.push({ text, options }),
+  } as unknown as ExtensionAPI);
+  return {
+    prompts, notices,
+    setIdle: (value: boolean) => { idle = value; },
+    setActive: (value: string[]) => { active = value; },
+    send: (args: string) => commands.get("parallel")!(args, ctx),
+    start: (prompt: string) => {
+      const promptGuidelines: string[] = [];
+      handlers.get("before_agent_start")!({ messageType: "user", prompt, systemPromptOptions: { promptGuidelines } }, ctx);
+      return promptGuidelines.join("\n");
+    },
+    tool: (toolName: string, input = {}) => handlers.get("tool_call")!({ toolName, input }, ctx),
+    settle: (aborted = false) => handlers.get("agent_settled")!({ aborted }, ctx),
+  };
+}
+
+test("/parallel forwards natural language for model planning, without allowing serial execution before dispatch", async () => {
+  const pi = commandFixture();
+  const request = "Run the Pi Tiny and BTW tests using the versions we discussed.";
+  assert.equal(pi.start("Run the tests"), "");
+  assert.equal(pi.tool("bash"), undefined);
+  await pi.send(request);
+  assert.deepEqual(pi.prompts, [{ text: `/parallel ${request}`, options: { expandPromptTemplates: false } }]);
+  const guideline = pi.start(pi.prompts[0].text);
+  assert.match(guideline, /current conversation.*shared context and at least two independent/);
+  assert.equal(pi.tool("read"), undefined);
+  assert.equal(pi.tool("session_query"), undefined);
+  assert.match(String((pi.tool("bash") as { reason: string }).reason), /Use parallel before/);
+  assert.match(String((pi.tool("parallel", { tasks: ["one"] }) as { reason: string }).reason), /at least two/);
+  assert.equal(pi.tool("parallel", { context: "versions in the conversation", tasks: ["Test Pi Tiny", "Test BTW"] }), undefined);
+  pi.settle();
+  assert.deepEqual(pi.notices, ["No parallel workers were started."]);
+  assert.equal(pi.start("Continue normally"), "");
+  assert.equal(pi.tool("bash"), undefined);
+  assert.equal(pi.tool("parallel", { tasks: ["one"] }), undefined);
+});
+
+test("/parallel does not start a model turn for an empty request, a busy session, or an inactive tool", async () => {
+  const pi = commandFixture();
+  await pi.send("  ");
+  pi.setIdle(false);
+  await pi.send("Run the tests");
+  pi.setIdle(true);
+  pi.setActive([]);
+  await pi.send("Run the tests");
+  assert.deepEqual(pi.prompts, []);
+  assert.match(pi.notices[0], /Usage: \/parallel/);
+  assert.match(pi.notices[1], /current turn/);
+  assert.match(pi.notices[2], /Enable the parallel tool/);
 });
 
 // Process fixture for lifecycle/JSONL tests. End-to-end checks use the actual Pi CLI.
