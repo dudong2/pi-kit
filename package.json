@@ -14,7 +14,7 @@
   },
   "pi": {
     "extensions": [
-      "./extensions/pi-tiny/src/extension.ts",
+      "./extensions/pi-tiny/src/pi-tiny.ts",
       "./extensions/pi-session-search/pi-session-search.ts",
       "./extensions/pi-btw/src/pi-btw.ts",
       "./extensions/pi-parallel/pi-parallel.ts"

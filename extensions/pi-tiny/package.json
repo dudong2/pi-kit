@@ -15,6 +15,6 @@
     "@earendil-works/pi-tui": "*"
   },
   "pi": {
-    "extensions": ["./src/extension.ts"]
+    "extensions": ["./src/pi-tiny.ts"]
   }
 }
