@@ -1,0 +1,4 @@
+node_modules/
+dist/
+.pi-session-search.json
+.DS_Store

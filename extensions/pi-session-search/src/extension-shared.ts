@@ -1,0 +1,128 @@
+import { basename } from "node:path";
+import { MCP, PROJECT, QUERY } from "./constants.ts";
+import {
+  key,
+  readScopeMarker,
+  rememberScopeSkip,
+  stateDirectory,
+  suggestedKey,
+  suggestedProjectRoot,
+} from "./projects.ts";
+import { queryDescription } from "./query-parameters.ts";
+import {
+  listAvailableProjects,
+  searchWorkspace,
+  setupProject,
+} from "./shared-index.ts";
+
+type SearchUI = {
+  input(title: string, placeholder?: string): Promise<string | undefined>;
+  select(title: string, options: string[]): Promise<string | undefined>;
+  notify(message: string, severity: "info" | "warning"): void;
+};
+
+export type SearchContext = {
+  mode: string;
+  hasUI: boolean;
+  ui: SearchUI;
+  sessionManager: { getCwd(): string; getSessionFile(): string | undefined };
+};
+
+export async function configureProject(ctx: SearchContext): Promise<void> {
+  if (ctx.mode !== "tui" || !ctx.hasUI || !ctx.sessionManager.getSessionFile())
+    return;
+  try {
+    const state = stateDirectory();
+    const root = suggestedProjectRoot(ctx.sessionManager.getCwd());
+    if (readScopeMarker(root)) return;
+    const create = "새 프로젝트 만들기";
+    const skip = "건너뛰기 (검색·인덱싱 안 함, 다시 묻지 않음)";
+    const projects = (await listAvailableProjects(state)).map(
+      ({ project }) => project,
+    );
+    const answer = await ctx.ui.select(
+      `어느 프로젝트에 연결할까요? ${JSON.stringify(root)}`,
+      [skip, create, ...projects],
+    );
+    if (!answer) return;
+    if (answer === skip) {
+      rememberScopeSkip(root);
+      return;
+    }
+    const suggestion = suggestedKey(basename(root)) || PROJECT.defaultKey;
+    const project =
+      answer === create
+        ? await ctx.ui.input("새 프로젝트 키", suggestion)
+        : answer;
+    if (project === undefined) return;
+    const binding = await setupProject(
+      state,
+      project.trim() || suggestion,
+      root,
+    );
+    ctx.ui.notify(`${binding.project}에 연결했습니다.`, "info");
+  } catch (error) {
+    ctx.ui.notify(
+      `프로젝트 연결 실패: ${error instanceof Error ? error.message : String(error)}`,
+      "warning",
+    );
+  }
+}
+
+export const queryTool = {
+  name: MCP.tools.query,
+  label: "Project session search",
+  description: queryDescription,
+};
+
+export function searchSession() {
+  let additionalProjects: string[] = [];
+  return {
+    reset() {
+      additionalProjects = [];
+    },
+    command: {
+      description: "이번 세션의 추가 검색 프로젝트 지정 (인자 없이 초기화)",
+      async handler(args: string, ctx: Pick<SearchContext, "ui">) {
+        try {
+          const projects = [
+            ...new Set(args.trim().split(/\s+/).filter(Boolean).map(key)),
+          ];
+          if (projects.length > QUERY.maxAdditionalProjects)
+            throw new Error(
+              `at most ${QUERY.maxAdditionalProjects} additional projects`,
+            );
+          additionalProjects = projects;
+          ctx.ui.notify(
+            projects.length
+              ? `추가 검색 프로젝트: ${projects.join(", ")}`
+              : "현재 프로젝트만 검색합니다.",
+            "info",
+          );
+        } catch (error) {
+          ctx.ui.notify(
+            error instanceof Error ? error.message : String(error),
+            "warning",
+          );
+        }
+      },
+    },
+    async query(
+      args: unknown,
+      signal: AbortSignal | undefined,
+      ctx: SearchContext,
+    ) {
+      const data = await searchWorkspace(
+        stateDirectory(),
+        ctx.sessionManager.getCwd(),
+        args,
+        additionalProjects,
+        signal,
+      );
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(data) }],
+        details: undefined,
+      };
+    },
+  };
+}

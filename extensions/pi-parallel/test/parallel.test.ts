@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import type { ToolInfo } from "@earendil-works/pi-coding-agent";
+import { runTasks, selectWorkerTools, workerArgs } from "../pi-parallel.ts";
+
+const selection = { provider: "example", model: "sample/model", api: "openai-responses", thinking: "high" as const, tools: ["read", "write"] };
+
+function tool(name: string, path: string, source: ToolInfo["sourceInfo"]["source"] = "builtin"): ToolInfo {
+  return { name, description: "", parameters: {}, sourceInfo: { path, source, scope: "temporary", origin: "top-level" } } as ToolInfo;
+}
+
+test("inherits active core tools and only the installed session_query extension", () => {
+  const search = join(tmpdir(), "session-search", "index.ts");
+  const tools = [tool("read", "builtin:read"), tool("write", "builtin:write"), tool("bash", "builtin:bash"),
+    tool("edit", join(tmpdir(), "custom-edit.ts"), "local"), tool("session_query", search, "local"),
+    tool("parallel", join(tmpdir(), "pi-parallel.ts"), "local"), tool("tool_search", "builtin:tool_search")];
+  assert.deepEqual(selectWorkerTools(["read", "write", "edit", "parallel", "tool_search", "session_query"], tools),
+    { names: ["read", "write", "session_query"], searchExtension: search });
+  assert.deepEqual(selectWorkerTools(["read"], tools), { names: ["read"], searchExtension: undefined });
+  assert.deepEqual(selectWorkerTools(["session_query"], [tool("session_query", "sdk:session_query", "sdk")]),
+    { names: [], searchExtension: undefined });
+});
+
+test("builds isolated Pi arguments with the provider, full model ID, thinking, and exact tool selection", () => {
+  const search = join(tmpdir(), "session-search", "index.ts");
+  const args = workerArgs({ ...selection, tools: ["write", "session_query"] }, search);
+  const value = (flag: string) => args[args.indexOf(flag) + 1];
+  for (const flag of ["--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates"]) assert.ok(args.includes(flag));
+  assert.equal(value("--provider"), "example");
+  assert.equal(value("--model"), "sample/model");
+  assert.equal(value("--thinking"), "high");
+  assert.equal(value("--tools"), "write,session_query");
+  assert.ok(value("--extension").endsWith("pi-parallel.ts"));
+  assert.equal(args[args.lastIndexOf("--extension") + 1], search);
+  assert.ok(workerArgs({ ...selection, tools: [] }).includes("--no-tools"));
+});
+
+// Process fixture for lifecycle/JSONL tests. End-to-end checks use the actual Pi CLI.
+const fixture = String.raw`
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+process.stdin.setEncoding('utf8');
+let prompt = '';
+for await (const chunk of process.stdin) prompt += chunk;
+const task = prompt.split('Assigned task:\n').at(-1);
+const emit = (stopReason, text, errorMessage) => {
+  const event = JSON.stringify({ type: 'message_end', message: { role: 'assistant', stopReason, errorMessage,
+    content: [{ type: 'thinking', thinking: 'do not return' }, { type: 'text', text }] } });
+  process.stdout.write(event.slice(0, 17));
+  process.stdout.write(event.slice(17) + '\n');
+};
+if (task.startsWith('hold-')) {
+  process.on('SIGTERM', () => { writeFileSync(task + '.terminated', 'SIGTERM'); process.exit(143); });
+  writeFileSync(task + '.ready', 'ready');
+  setInterval(() => {}, 1000);
+} else if (task.startsWith('batch-')) {
+  writeFileSync(task + '.ready', prompt);
+  const num = Number(task.slice(-1));
+  const peers = [0, 1, 2, 3, 4];
+  for (let i = 0; i < 200 && !peers.every(n => existsSync('batch-' + n + '.ready')); i++) await delay(10);
+  if (!peers.every(n => existsSync('batch-' + n + '.ready'))) process.exit(2);
+  if (num === 0) {
+    for (let i = 0; i < 200 && !peers.slice(1).every(n => existsSync('batch-' + n + '.done')); i++) await delay(10);
+  }
+  appendFileSync('order', num + '\n');
+  writeFileSync(task + '.done', 'done');
+  emit('stop', 'done ' + num + '\u2028계속');
+} else if (task === 'error') {
+  emit('error', '', 'provider rate limit'); // Pi JSON mode can exit zero for this.
+} else if (task === 'length') {
+  emit('length', 'partial text');
+} else if (task === 'startup') {
+  process.stderr.write('cannot load provider\n');
+  process.exitCode = 1;
+} else if (task === 'retry') {
+  emit('error', '', 'temporary error');
+  emit('stop', 'recovered');
+} else {
+  emit('stop', 'done');
+}
+`;
+
+function worker(t: TestContext) {
+  const cwd = mkdtempSync(join(tmpdir(), "pi-parallel-test-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  return { cwd, file: process.execPath, args: ["--input-type=module", "--eval", fixture], selection };
+}
+
+test("starts all five tasks, delivers their context over stdin, and returns results in input order", async (t) => {
+  const child = worker(t);
+  const tasks = Array.from({ length: 5 }, (_, i) => `batch-${i}`);
+  const updates: number[] = [];
+  const { results } = await runTasks(child, tasks, "Keep the old flag for compatibility.", undefined, ({ completed }) => updates.push(completed));
+  assert.deepEqual(results.map(({ task }) => task), tasks);
+  assert.deepEqual(results.map(({ status, output }, i) => [status, output]), tasks.map((_, i) => ["success", `done ${i}\u2028계속`]));
+  assert.deepEqual([...new Set(updates)], [0, 1, 2, 3, 4, 5]);
+  assert.equal(readFileSync(join(child.cwd, "order"), "utf8").trim().split("\n").at(-1), "0");
+  assert.match(readFileSync(join(child.cwd, "batch-0.ready"), "utf8"), /Shared context from the parent:\nKeep the old flag for compatibility\./);
+});
+
+test("keeps successful siblings and reports startup errors, assistant failures, and truncation", async (t) => {
+  const child = worker(t);
+  const { results } = await runTasks(child, ["error", "retry", "length", "startup", "ok"]);
+  assert.deepEqual(results.map(({ status }) => status), ["failed", "success", "failed", "failed", "success"]);
+  assert.equal(results[0].output, "provider rate limit");
+  assert.equal(results[1].output, "recovered");
+  assert.match(results[2].output, /token limit[\s\S]+partial text/);
+  assert.equal(results[3].output, "cannot load provider");
+  const missing = await runTasks({ ...child, file: join(child.cwd, "not-a-command") }, ["ok"]);
+  assert.equal(missing.results[0].status, "failed");
+  assert.match(missing.results[0].output, /ENOENT/);
+});
+
+test("propagates cancellation to every live worker and preserves already finished results", async (t) => {
+  const child = worker(t);
+  const controller = new AbortController();
+  const ready = ["hold-a", "hold-b"];
+  const pending = runTasks(child, [...ready, "ok"], undefined, controller.signal, ({ completed }) => {
+    if (completed === 1 && ready.every((task) => existsSync(join(child.cwd, `${task}.ready`)))) controller.abort();
+  });
+  const watchdog = setTimeout(() => controller.abort(), 5000);
+  try {
+    const { results } = await pending;
+    assert.deepEqual(results.map(({ status }) => status), ["cancelled", "cancelled", "success"]);
+    for (const task of ready) assert.equal(readFileSync(join(child.cwd, `${task}.terminated`), "utf8"), "SIGTERM");
+  } finally {
+    clearTimeout(watchdog);
+  }
+  const notStarted = await runTasks(child, ["hold-c"], undefined, controller.signal);
+  assert.equal(notStarted.results[0].status, "cancelled");
+  assert.ok(!existsSync(join(child.cwd, "hold-c.ready")));
+});

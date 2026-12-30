@@ -1,0 +1,23 @@
+{
+  "name": "pi-kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Extensions and other resources for Pi",
+  "repository": "https://github.com/dudong2/pi-kit.git",
+  "keywords": ["pi-package"],
+  "engines": { "node": ">=22.19.0" },
+  "workspaces": ["extensions/*"],
+  "scripts": {
+    "build": "npm run build --workspace @dudong2/pi-session-search",
+    "test": "npm test --workspaces",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/pi-tiny/src/extension.ts",
+      "./extensions/pi-session-search/pi-session-search.ts",
+      "./extensions/pi-btw/src/pi-btw.ts",
+      "./extensions/pi-parallel/pi-parallel.ts"
+    ]
+  }
+}
