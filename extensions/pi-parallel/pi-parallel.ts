@@ -9,11 +9,10 @@ import { Type } from "typebox";
 
 const WORKER_ENV = "PI_PARALLEL_WORKER";
 const CORE_TOOLS = new Set(["read", "grep", "find", "ls", "edit", "write", "bash", "powershell"]);
-const PLANNING_TOOLS = new Set(["read", "grep", "find", "ls", "session_query", "todo"]);
 const PROGRESS_INTERVAL_MS = 125;
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const extensionPath = fileURLToPath(import.meta.url);
-const parallelRequestGuideline = "The user explicitly requested /parallel for this turn. Use the request and the current conversation to construct the optional shared context and at least two independent, self-contained tasks with non-overlapping write scopes. Call parallel to run them before performing the requested work yourself. If the work cannot be split safely or you need clarification, explain or ask instead of running it serially. Summarize the worker results after they finish.";
+const parallelRequestGuideline = "The user explicitly requested /parallel for this turn. Perform any necessary sequential prerequisites before dispatching work, such as inspecting the project, setting up shared inputs, or resolving dependencies. Use the request and current conversation to construct the optional shared context and at least two independent, self-contained tasks with non-overlapping write scopes. Call parallel for that independent work rather than doing it serially yourself. Sequential preparation and integration are allowed. If no work can be split safely, or you need clarification to continue, explain or ask instead of silently running the entire request serially. Summarize the worker results after they finish.";
 
 const Parameters = Type.Object({
   context: Type.Optional(Type.String({ description: "Shared goal, decisions and their rationale, and constraints." })),
@@ -238,7 +237,7 @@ export default function parallel(pi: ExtensionAPI) {
   }
 
   let pendingPrompt: string | undefined;
-  let parallelTurn: { dispatched: boolean; hasSuccessfulResults: boolean } | undefined;
+  let parallelTurn: { dispatched: boolean } | undefined;
 
   pi.registerCommand("parallel", {
     description: "Run a natural-language request in parallel; Pi plans the tasks and shared context",
@@ -265,18 +264,15 @@ export default function parallel(pi: ExtensionAPI) {
   pi.on("before_agent_start", (event) => {
     const explicit = event.messageType === "user" && event.prompt === pendingPrompt;
     pendingPrompt = undefined;
-    parallelTurn = explicit ? { dispatched: false, hasSuccessfulResults: false } : undefined;
+    parallelTurn = explicit ? { dispatched: false } : undefined;
     if (explicit) event.systemPromptOptions.promptGuidelines.push(parallelRequestGuideline);
   });
 
   pi.on("tool_call", (event) => {
-    if (!parallelTurn || parallelTurn.hasSuccessfulResults || PLANNING_TOOLS.has(event.toolName)) return;
-    if (event.toolName === "parallel") {
-      const tasks = event.input.tasks;
-      if (Array.isArray(tasks) && tasks.length >= 2) return;
-      return { block: true, reason: "/parallel requires at least two independent tasks. If the work cannot be split, explain why." };
-    }
-    return { block: true, reason: "Use parallel before doing the requested work, or explain why it cannot be split safely." };
+    if (!parallelTurn || event.toolName !== "parallel") return;
+    const tasks = event.input.tasks;
+    if (Array.isArray(tasks) && tasks.length >= 2) return;
+    return { block: true, reason: "/parallel requires at least two independent tasks. If the work cannot be split, explain why." };
   });
 
   pi.on("agent_settled", (event, ctx) => {
@@ -305,19 +301,16 @@ export default function parallel(pi: ExtensionAPI) {
         thinking: ctx.thinkingLevel ?? pi.getThinkingLevel(), tools: names,
       };
       const invocation = piInvocation();
-      const commandTurn = parallelTurn;
-      if (commandTurn) commandTurn.dispatched = true;
+      if (parallelTurn) parallelTurn.dispatched = true;
       const details = await runTasks({
         file: invocation.file, args: [...invocation.args, ...workerArgs(selection, searchExtension)], cwd: ctx.cwd, selection,
       }, tasks, context, signal, onUpdate && ((progress) => onUpdate({
         content: [{ type: "text", text: progressText(progress) }], details: progress,
       })));
-      const succeeded = details.results.some((result) => result.status === "success");
-      if (commandTurn && succeeded) commandTurn.hasSuccessfulResults = true;
       return {
         content: [{ type: "text", text: JSON.stringify(details.results, null, 2) }],
         structuredContent: details.results,
-        isError: !succeeded,
+        isError: details.results.every((result) => result.status !== "success"),
         details,
       };
     },

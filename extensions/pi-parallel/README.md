@@ -18,7 +18,7 @@ To keep it loaded, follow the [Pi Kit installation instructions](../../README.md
 /parallel Run the pi-tiny and pi-btw tests, then compare the results.
 ```
 
-Write a normal request; no separator, task list, or `context` argument is required. The main model uses the current conversation to build the shared context and at least two independent worker tasks. It can inspect files while planning, but cannot fall back to executing the work serially before the parallel run. If the work cannot be split safely, it should explain or ask for clarification. Once there are successful worker results, the main model can review them and finish the request.
+Write a normal request; no separator, task list, or `context` argument is required. The main model can perform sequential prerequisites (for example, preparing shared fixtures) with its usual tools. It uses the current conversation to build the shared context and at least two independent worker tasks, then reviews and integrates the results. If the work cannot be split safely, it should explain or ask for clarification rather than silently doing everything serially. Pi reports when no workers were started.
 
 ## Tool call
 

@@ -72,7 +72,7 @@ function commandFixture() {
   };
 }
 
-test("/parallel forwards natural language for model planning, without allowing serial execution before dispatch", async () => {
+test("/parallel plans from natural language and allows prerequisites before dispatch", async () => {
   const pi = commandFixture();
   const request = "Run the Pi Tiny and BTW tests using the versions we discussed.";
   assert.equal(pi.start("Run the tests"), "");
@@ -80,11 +80,14 @@ test("/parallel forwards natural language for model planning, without allowing s
   await pi.send(request);
   assert.deepEqual(pi.prompts, [{ text: `/parallel ${request}`, options: { expandPromptTemplates: false } }]);
   const guideline = pi.start(pi.prompts[0].text);
+  assert.match(guideline, /necessary sequential prerequisites before dispatching work/);
   assert.match(guideline, /current conversation.*shared context and at least two independent/);
+  assert.match(guideline, /Call parallel for that independent work/);
   assert.equal(pi.tool("read"), undefined);
   assert.equal(pi.tool("session_query"), undefined);
   assert.equal(pi.tool("todo", { action: "create", tasks: [{ subject: "Plan the work" }] }), undefined);
-  assert.match(String((pi.tool("bash") as { reason: string }).reason), /Use parallel before/);
+  assert.equal(pi.tool("bash", { command: "npm ci" }), undefined);
+  assert.equal(pi.tool("edit", { path: "shared-fixture.json", edits: [] }), undefined);
   assert.match(String((pi.tool("parallel", { tasks: ["one"] }) as { reason: string }).reason), /at least two/);
   assert.equal(pi.tool("parallel", { context: "versions in the conversation", tasks: ["Test Pi Tiny", "Test BTW"] }), undefined);
   pi.settle();
