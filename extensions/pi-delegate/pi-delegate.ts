@@ -2,7 +2,8 @@ import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, Text, TruncatedText } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { approvedPresets, normalizeTasks, Parameters, resolvePresets, type Preset, type Task } from "./presets.ts";
+import { registerDelegateCommand } from "./command.ts";
+import { normalizeTasks, Parameters, type Preset, type Task } from "./presets.ts";
 import { configurePiWorker, piInvocation, PROGRESS_INTERVAL_MS, runTasks, selectWorkerTools, workerArgs, type Progress, type Selection, type Worker } from "./worker.ts";
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -13,31 +14,28 @@ const Results = Type.Array(Type.Object({
   output: Type.String(),
 }));
 
-export function buildWorkers(tasks: Task[], presets: Array<Preset | undefined>, pi: ExtensionAPI, ctx: ExtensionContext): Worker[] {
-  // Calculate Pi settings only when a Pi worker is needed.
-  let piDefaults: { invocation: ReturnType<typeof piInvocation>; names: string[]; searchExtension?: string } | undefined;
-  return tasks.map((task, index) => {
-    const preset = presets[index];
-    const base = { ...task, cwd: ctx.cwd, prompt: preset?.prompt };
-    if (preset && "command" in preset) return { ...base, file: preset.command, args: preset.args ?? [] };
+export function buildWorkers(tasks: Task[], preset: Preset | undefined, pi: ExtensionAPI, ctx: ExtensionContext): Worker[] {
+  if (tasks.length === 0) return [];
+  const base = { cwd: ctx.cwd, prompt: preset?.prompt };
+  if (preset && "command" in preset) {
+    return tasks.map((task) => ({ ...task, ...base, file: preset.command, args: preset.args ?? [] }));
+  }
 
-    let model = ctx.model;
-    if (preset?.model) {
-      const slash = preset.model.indexOf("/");
-      model = ctx.modelRegistry.find(preset.model.slice(0, slash), preset.model.slice(slash + 1));
-      if (!model) throw new Error(`delegate: no exact Pi model ${preset.model} for preset ${task.preset}.`);
-    }
-    if (!model) throw new Error(`delegate: preset ${task.preset} requires an active Pi model.`);
-    piDefaults ??= { invocation: piInvocation(), ...selectWorkerTools(pi.getActiveTools(), pi.getAllTools()) };
-    const selection: Selection = {
-      provider: model.provider, model: model.id, api: model.api,
-      thinking: preset?.thinking ?? ctx.thinkingLevel ?? pi.getThinkingLevel(), tools: piDefaults.names,
-    };
-    return {
-      ...base, selection, file: piDefaults.invocation.file,
-      args: [...piDefaults.invocation.args, ...workerArgs(selection, piDefaults.searchExtension)],
-    };
-  });
+  let model = ctx.model;
+  if (preset?.model) {
+    const slash = preset.model.indexOf("/");
+    model = ctx.modelRegistry.find(preset.model.slice(0, slash), preset.model.slice(slash + 1));
+    if (!model) throw new Error(`delegate: no exact Pi model ${preset.model} for preset ${tasks[0].preset}.`);
+  }
+  if (!model) throw new Error(`delegate: preset ${tasks[0].preset} requires an active Pi model.`);
+  const { names, searchExtension } = selectWorkerTools(pi.getActiveTools(), pi.getAllTools());
+  const selection: Selection = {
+    provider: model.provider, model: model.id, api: model.api,
+    thinking: preset?.thinking ?? ctx.thinkingLevel ?? pi.getThinkingLevel(), tools: names,
+  };
+  const invocation = piInvocation();
+  const args = [...invocation.args, ...workerArgs(selection, searchExtension)];
+  return tasks.map((task) => ({ ...task, ...base, selection, file: invocation.file, args }));
 }
 
 function progressText({ completed, total, seconds }: Progress) {
@@ -55,42 +53,21 @@ function compactText(value: string) {
 export default function delegate(pi: ExtensionAPI) {
   if (configurePiWorker(pi)) return;
 
-  let pendingApproval: { prompt: string; names: string[] } | undefined;
-  let approved = new Set<string>();
-  const resetApproval = () => {
-    pendingApproval = undefined;
-    approved = new Set<string>();
-  };
-  pi.on("input", (event, ctx) => {
-    pendingApproval = undefined;
-    // Only a direct request starting a run can select named presets; steering and extension-generated text cannot.
-    if (event.source === "extension" || event.streamingBehavior || !ctx.isIdle()) return;
-    const names = approvedPresets(event.text);
-    if (names.length) pendingApproval = { prompt: event.text, names };
-  });
-  pi.on("before_agent_start", (event) => {
-    const names = event.messageType === "user" && event.prompt === pendingApproval?.prompt ? pendingApproval.names : [];
-    resetApproval();
-    approved = new Set(names);
-    if (names.length) event.systemPromptOptions.promptGuidelines.push(
-      `For this request the user explicitly allows these delegate presets: ${names.join(", ")}. Use a named preset only for the work the user assigned to it; otherwise omit preset to use current.`,
-    );
-  });
-  pi.on("agent_settled", resetApproval);
-  pi.on("session_start", resetApproval);
+  const command = registerDelegateCommand(pi);
 
   pi.registerTool<typeof Parameters, Progress>({
     name: "delegate",
     label: "Delegate",
     description: "Delegate one self-contained task or run several independent tasks concurrently. By default, use the current Pi model and thinking level. " +
-      "Use a named preset only when the user's current request explicitly allows it with an @delegate line. " +
+      "The user's /delegate --preset choice applies to every worker in that turn; otherwise use current. Omit preset arguments. " +
       "Workers run in fresh contexts and share the filesystem; they cannot see the parent conversation. Pass shared goals, decisions, and constraints in context. " +
       "Assign non-overlapping files, run dependent work sequentially, and review the results before reporting completion.",
     parameters: Parameters,
     outputSchema: Results,
     async execute(_id, input, signal, onUpdate, ctx) {
-      const tasks = normalizeTasks(input);
-      const workers = buildWorkers(tasks, resolvePresets(tasks, approved), pi, ctx);
+      const { name, config } = command.selection();
+      const workers = buildWorkers(normalizeTasks(input, name), config, pi, ctx);
+      command.markDispatched();
       const details = await runTasks(workers, input.context, signal, onUpdate && ((progress) => onUpdate({
         content: [{ type: "text", text: progressText(progress) }], details: progress,
       })));

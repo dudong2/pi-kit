@@ -4,9 +4,8 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 
-const PRESET_NAME = "[A-Za-z0-9][A-Za-z0-9_-]*";
-const presetNamePattern = new RegExp(`^${PRESET_NAME}$`);
-const approvalPattern = new RegExp(`^@delegate((?:[\\t ]+${PRESET_NAME})+)[\\t ]*$`);
+const presetNamePattern = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+export const isPresetName = (name: string) => presetNamePattern.test(name);
 const PresetName = Type.String({ pattern: presetNamePattern.source });
 const TaskText = Type.String({ pattern: "\\S" });
 const Thinking = Type.Union([
@@ -16,11 +15,13 @@ const Thinking = Type.Union([
 const PiPreset = Type.Object({
   model: Type.Optional(Type.String({ pattern: "^[^\\s/]+/[^\\s]+$" })),
   thinking: Type.Optional(Thinking),
+  description: Type.Optional(Type.String()),
   prompt: Type.Optional(Type.String()),
 }, { additionalProperties: false });
 const CommandPreset = Type.Object({
   command: Type.String({ minLength: 1, pattern: "^[^\\u0000]+$" }),
   args: Type.Optional(Type.Array(Type.String({ pattern: "^[^\\u0000]*$" }))),
+  description: Type.Optional(Type.String()),
   prompt: Type.Optional(Type.String()),
 }, { additionalProperties: false });
 const Preset = Type.Union([PiPreset, CommandPreset]);
@@ -36,22 +37,22 @@ export const Parameters = Type.Object({
   tasks: Type.Optional(Type.Array(Type.Union([
     TaskText,
     Type.Object({ task: TaskText, preset: Type.Optional(PresetName) }, { additionalProperties: false }),
-  ]), { minItems: 1, description: "Independent tasks to run together. Omit preset to use current." })),
+  ]), { minItems: 1, description: "Independent tasks to run together in the user's selected environment." })),
 }, { additionalProperties: false });
 
-export function normalizeTasks(input: unknown): Task[] {
+export function normalizeTasks(input: unknown, selected = "current"): Task[] {
   if (!Value.Check(Parameters, input) || (input.task !== undefined) === (input.tasks !== undefined) ||
     (input.tasks !== undefined && input.preset !== undefined)) {
     throw new Error("delegate: provide either task with an optional preset, or a non-empty tasks array with optional per-task presets.");
   }
-  return input.tasks?.map((item) => typeof item === "string" ? { task: item, preset: "current" }
-    : { task: item.task, preset: item.preset ?? "current" }) ?? [{ task: input.task!, preset: input.preset ?? "current" }];
-}
-
-export function approvedPresets(prompt: string): string[] {
-  const firstLine = prompt.split(/\r?\n/, 1)[0];
-  const names = approvalPattern.exec(firstLine)?.[1].trim().split(/\s+/) ?? [];
-  return [...new Set(names.filter((name) => name !== "current"))];
+  const normalize = (task: string, preset?: string): Task => {
+    if (preset !== undefined && preset !== selected) {
+      throw new Error(`delegate: the selected preset is ${selected}, not ${preset}. Only the user can select a preset with /delegate --preset.`);
+    }
+    return { task, preset: selected };
+  };
+  if (input.task !== undefined) return [normalize(input.task, input.preset)];
+  return input.tasks!.map((item) => typeof item === "string" ? normalize(item) : normalize(item.task, item.preset));
 }
 
 export function loadPresets(path = join(getAgentDir(), "delegate.json")): Map<string, Preset> {
@@ -71,7 +72,7 @@ export function loadPresets(path = join(getAgentDir(), "delegate.json")): Map<st
   if (!Value.Check(Config, parsed)) throw new Error(`delegate: ${path} must contain a presets object.`);
   const presets = new Map<string, Preset>();
   for (const [name, preset] of Object.entries(parsed.presets)) {
-    if (name === "current" || !presetNamePattern.test(name)) throw new Error(`delegate: invalid or reserved preset name ${JSON.stringify(name)} in ${path}.`);
+    if (name === "current" || !isPresetName(name)) throw new Error(`delegate: invalid or reserved preset name ${JSON.stringify(name)} in ${path}.`);
     if (!Value.Check(Preset, preset)) throw new Error(`delegate: invalid configuration for preset ${name} in ${path}.`);
     if ("command" in preset && !isAbsolute(preset.command) && /[\\/]/.test(preset.command)) {
       throw new Error(`delegate: command for preset ${name} must be an absolute path or an executable on PATH.`);
@@ -81,16 +82,9 @@ export function loadPresets(path = join(getAgentDir(), "delegate.json")): Map<st
   return presets;
 }
 
-export function resolvePresets(tasks: Task[], approved: ReadonlySet<string>, load = loadPresets): Array<Preset | undefined> {
-  const named = tasks.filter(({ preset }) => preset !== "current");
-  for (const { preset } of named) {
-    if (!approved.has(preset)) throw new Error(`delegate: preset ${preset} requires @delegate ${preset} on the first line of the user's request.`);
-  }
-  const presets = named.length ? load() : undefined;
-  return tasks.map(({ preset }) => {
-    if (preset === "current") return undefined;
-    const config = presets?.get(preset);
-    if (!config) throw new Error(`delegate: unknown preset ${preset}. Configure it in the Pi agent directory's delegate.json.`);
-    return config;
-  });
+export function resolvePreset(name: string, load = loadPresets): Preset | undefined {
+  if (name === "current") return undefined;
+  const preset = load().get(name);
+  if (!preset) throw new Error(`delegate: unknown preset ${name}. Configure it in the Pi agent directory's delegate.json.`);
+  return preset;
 }

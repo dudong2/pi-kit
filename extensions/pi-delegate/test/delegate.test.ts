@@ -3,10 +3,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import type { ExtensionAPI, ExtensionContext, InputEvent, Theme, ToolDefinition, ToolInfo } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import type { ExtensionAPI, ExtensionContext, ExtensionCommandContext, InputEvent, Theme, ToolDefinition, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { CombinedAutocompleteProvider, visibleWidth, type AutocompleteProvider } from "@earendil-works/pi-tui";
 import delegate, { buildWorkers } from "../pi-delegate.ts";
-import { approvedPresets, loadPresets, normalizeTasks, resolvePresets } from "../presets.ts";
+import { loadPresets, normalizeTasks, resolvePreset } from "../presets.ts";
 import { runTasks, selectWorkerTools, workerArgs, type Progress, type Selection } from "../worker.ts";
 
 const selection: Selection = { provider: "example", model: "sample/model", api: "openai-responses", thinking: "high", tools: ["read", "write"] };
@@ -24,21 +24,38 @@ function tool(name: string, path: string, source: ToolInfo["sourceInfo"]["source
 function agentFixture(cwd = tmpdir()) {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const definitions: ToolDefinition[] = [];
+  const commands = new Map<string, Parameters<ExtensionAPI["registerCommand"]>[1]>();
+  const prompts: Array<{ text: string; expand: boolean | undefined }> = [];
+  const notices: string[] = [];
+  let wrapAutocomplete: ((provider: AutocompleteProvider) => AutocompleteProvider) | undefined;
+  let idle = true;
+  let active = ["read", "write", "delegate"];
   const pi = {
     on: (event: string, handler: (...args: unknown[]) => unknown) => handlers.set(event, handler),
     registerTool: (tool: ToolDefinition) => { definitions.push(tool); },
-    getActiveTools: () => ["read", "write", "delegate"],
+    registerCommand: (name: string, command: Parameters<ExtensionAPI["registerCommand"]>[1]) => { commands.set(name, command); },
+    sendUserMessage: (text: string, options?: { expandPromptTemplates?: boolean }) => prompts.push({ text, expand: options?.expandPromptTemplates }),
+    getActiveTools: () => active,
     getAllTools: () => [tool("read", "builtin:read"), tool("write", "builtin:write")],
     getThinkingLevel: () => "low",
   } as unknown as ExtensionAPI;
   const ctx = {
-    cwd, isIdle: () => true, thinkingLevel: "high", model: { provider: "example", id: "sample/model", api: "openai-responses" },
+    cwd, hasUI: true, isIdle: () => idle, thinkingLevel: "high", model: { provider: "example", id: "sample/model", api: "openai-responses" },
+    ui: {
+      notify: (message: string) => notices.push(message),
+      addAutocompleteProvider: (factory: typeof wrapAutocomplete) => { wrapAutocomplete = factory; },
+    },
     modelRegistry: { find: (provider: string, id: string) => provider === "other" && id === "exact/model" ? { provider, id, api: "openai-completions" } : undefined },
   } as unknown as ExtensionContext;
   delegate(pi);
+  handlers.get("session_start")!({}, ctx);
   return {
-    pi, ctx, definitions,
+    pi, ctx, definitions, commands, prompts, notices,
+    wrapAutocomplete: (base: AutocompleteProvider) => wrapAutocomplete!(base),
     definition: () => definitions[0],
+    send: (args: string) => commands.get("delegate")!.handler(args, ctx as ExtensionCommandContext),
+    setIdle: (value: boolean) => { idle = value; },
+    setActive: (value: string[]) => { active = value; },
     input: (text: string, source: InputEvent["source"] = "interactive", streamingBehavior?: InputEvent["streamingBehavior"]) =>
       handlers.get("input")!({ text, source, streamingBehavior }, ctx),
     start: (prompt: string) => {
@@ -51,13 +68,24 @@ function agentFixture(cwd = tmpdir()) {
   };
 }
 
-test("registers only delegate and normalizes single, batch, and mixed calls", () => {
-  assert.deepEqual(agentFixture().definitions.map(({ name }) => name), ["delegate"]);
+function configFixture(t: TestContext) {
+  const cwd = tmp(t);
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = cwd;
+  t.after(() => { if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous; });
+  return { cwd, path: join(cwd, "delegate.json") };
+}
+
+test("registers one command and tool and applies the selected preset to every task", () => {
+  const fixture = agentFixture();
+  assert.deepEqual(fixture.definitions.map(({ name }) => name), ["delegate"]);
+  assert.deepEqual([...fixture.commands.keys()], ["delegate"]);
   assert.deepEqual(normalizeTasks({ task: "one" }), [{ task: "one", preset: "current" }]);
-  assert.deepEqual(normalizeTasks({ preset: "debugger", task: "one" }), [{ task: "one", preset: "debugger" }]);
-  assert.deepEqual(normalizeTasks({ tasks: ["one", { preset: "debugger", task: "two" }, { task: "three" }] }), [
-    { task: "one", preset: "current" }, { task: "two", preset: "debugger" }, { task: "three", preset: "current" },
+  assert.deepEqual(normalizeTasks({ preset: "debugger", task: "one" }, "debugger"), [{ task: "one", preset: "debugger" }]);
+  assert.deepEqual(normalizeTasks({ tasks: ["one", { preset: "debugger", task: "two" }, { task: "three" }] }, "debugger"), [
+    { task: "one", preset: "debugger" }, { task: "two", preset: "debugger" }, { task: "three", preset: "debugger" },
   ]);
+  assert.throws(() => normalizeTasks({ task: "one", preset: "debugger" }), /selected preset is current, not debugger/);
   for (const input of [{}, { tasks: [] }, { task: " " }, { tasks: ["two", { task: "" }] }, { task: "one", tasks: ["two"] },
     { preset: "debugger", tasks: ["one"] }, { preset: "bad name", task: "one" }, { task: "one", command: "sh" }]) {
     assert.throws(() => normalizeTasks(input), /provide either task/);
@@ -90,28 +118,28 @@ test("builds isolated Pi arguments and selects exact models and thinking levels"
   assert.ok(workerArgs({ ...selection, tools: [] }).includes("--no-tools"));
 
   const { pi, ctx } = agentFixture();
-  const tasks = normalizeTasks({ tasks: ["one", { task: "two", preset: "reviewer" }, { task: "three", preset: "external" }] });
-  const workers = buildWorkers(tasks, [undefined, { model: "other/exact/model", thinking: "low", prompt: "Review only." },
-    { command: "omp", args: ["--print", "; literal"] }], pi, ctx);
-  assert.deepEqual(workers[0].selection, selection);
-  assert.deepEqual(workers[1].selection, { ...selection, provider: "other", model: "exact/model", thinking: "low", api: "openai-completions" });
-  assert.equal(workers[1].prompt, "Review only.");
-  assert.deepEqual(workers[2], { task: "three", preset: "external", file: "omp", args: ["--print", "; literal"], cwd: ctx.cwd, prompt: undefined });
-  assert.throws(() => buildWorkers([tasks[1]], [{ model: "other/fuzzy" }], pi, ctx), /no exact Pi model other\/fuzzy/);
+  const current = buildWorkers(normalizeTasks({ task: "one" }), undefined, pi, ctx);
+  const reviewTasks = normalizeTasks({ tasks: ["first", "second"] }, "reviewer");
+  const reviewers = buildWorkers(reviewTasks, { model: "other/exact/model", thinking: "low", prompt: "Review only." }, pi, ctx);
+  assert.deepEqual(current[0].selection, selection);
+  for (const reviewer of reviewers) {
+    assert.deepEqual(reviewer.selection, { ...selection, provider: "other", model: "exact/model", thinking: "low", api: "openai-completions" });
+    assert.equal(reviewer.prompt, "Review only.");
+  }
+  const external = buildWorkers(normalizeTasks({ task: "three" }, "external"), { command: "omp", args: ["--print", "; literal"] }, pi, ctx);
+  assert.deepEqual(external[0], { task: "three", preset: "external", file: "omp", args: ["--print", "; literal"], cwd: ctx.cwd, prompt: undefined });
+  assert.throws(() => buildWorkers(reviewTasks, { model: "other/fuzzy" }, pi, ctx), /no exact Pi model other\/fuzzy/);
 });
 
 test("loads named presets only when needed and rejects invalid or reserved config", (t) => {
   const path = join(tmp(t), "delegate.json");
   assert.equal(loadPresets(path).size, 0);
-  const current = normalizeTasks({ task: "one" });
-  assert.deepEqual(resolvePresets(current, new Set(["debugger"]), () => assert.fail("current should not read config")), [undefined]);
-  const named = normalizeTasks({ tasks: ["one", { task: "two", preset: "debugger" }] });
-  assert.throws(() => resolvePresets(named, new Set(), () => assert.fail("unapproved should not read config")), /requires @delegate debugger/);
-  assert.throws(() => resolvePresets(named, new Set(["debugger"]), () => loadPresets(path)), /unknown preset debugger/);
+  assert.equal(resolvePreset("current", () => assert.fail("current should not read config")), undefined);
+  assert.throws(() => resolvePreset("debugger", () => loadPresets(path)), /unknown preset debugger/);
 
-  const debuggerPreset = { command: "omp", args: ["--print"] };
+  const debuggerPreset = { command: "omp", args: ["--print"], description: "Debug bugs" };
   writeFileSync(path, JSON.stringify({ presets: { debugger: debuggerPreset, reviewer: { model: "example/sample/model", thinking: "high", prompt: "Review only" } } }));
-  assert.deepEqual(resolvePresets(named, new Set(["debugger"]), () => loadPresets(path)), [undefined, debuggerPreset]);
+  assert.deepEqual(resolvePreset("debugger", () => loadPresets(path)), debuggerPreset);
   for (const bad of ["null", "{", '{"presets":[]}', '{"presets":{"current":{}}}', '{"presets":{"wrong name":{}}}',
     '{"presets":{"bad":{"model":"fuzzy"}}}', '{"presets":{"bad":{"thinking":"unsupported"}}}',
     '{"presets":{"bad":{"command":"./repo-executable"}}}', '{"presets":{"bad":{"command":"omp","thinking":"high"}}}']) {
@@ -120,54 +148,132 @@ test("loads named presets only when needed and rejects invalid or reserved confi
   }
 });
 
-test("accepts directives only on the first line and binds approvals to the starting direct request", async () => {
-  const prompt = "@delegate debugger writer debugger\r\nRun the approved work.";
-  assert.deepEqual(approvedPresets(prompt), ["debugger", "writer"]);
-  for (const invalid of ["Request\n@delegate debugger", "```\n@delegate debugger\n```", "Not @delegate debugger", "@delegate debugger, writer"]) {
-    assert.deepEqual(approvedPresets(invalid), []);
+test("completes registered presets inline with labels and without exposing args or prompts", async (t) => {
+  const { cwd, path } = configFixture(t);
+  writeFileSync(path, JSON.stringify({ presets: {
+    writer: { command: "/tmp/agy-wrapper", args: ["private-argument"], prompt: "private-prompt", description: "AGY · documentation" },
+    debugger: { command: "/tmp/omp", args: ["private-argument"], prompt: "private-prompt" },
+    reviewer: { model: "other/exact/model", thinking: "high" },
+  } }));
+  const fixture = agentFixture(cwd);
+  const complete = fixture.commands.get("delegate")!.getArgumentCompletions!;
+  assert.deepEqual(await complete("--preset "), [
+    { label: "current", value: "--preset current ", description: "Current Pi model and thinking level" },
+    { label: "debugger", value: "--preset debugger ", description: "omp" },
+    { label: "reviewer", value: "--preset reviewer ", description: "Pi · other/exact/model · high" },
+    { label: "writer", value: "--preset writer ", description: "AGY · documentation" },
+  ]);
+  assert.deepEqual((await complete("--preset wr"))?.map(({ label }) => label), ["writer"]);
+  assert.equal(await complete("--preset writer write docs"), null);
+  assert.equal(await complete("--preset absent"), null);
+  const base = new CombinedAutocompleteProvider([{ name: "delegate", getArgumentCompletions: complete }], cwd);
+  const provider = fixture.wrapAutocomplete(base);
+  const lines = ["/delegate --preset wr"];
+  assert.equal(provider.shouldTriggerFileCompletion?.(lines, 0, lines[0].length), true);
+  const options = { force: true, signal: new AbortController().signal };
+  const suggestions = await provider.getSuggestions(lines, 0, lines[0].length, options);
+  assert.ok(suggestions);
+  const unrelated = ["/another command"];
+  assert.equal(provider.shouldTriggerFileCompletion?.(unrelated, 0, unrelated[0].length),
+    base.shouldTriggerFileCompletion(unrelated, 0, unrelated[0].length));
+  assert.deepEqual(provider.applyCompletion(lines, 0, lines[0].length, suggestions.items[0], suggestions.prefix).lines,
+    ["/delegate --preset writer "]);
+  writeFileSync(path, "broken json");
+  assert.deepEqual((await complete("--preset "))?.map(({ label }) => label), ["current"]);
+});
+
+test("/delegate validates arguments and availability before starting, and no flag always selects current", async (t) => {
+  const { cwd, path } = configFixture(t);
+  const fixture = agentFixture(cwd);
+  writeFileSync(path, JSON.stringify({ presets: { writer: { command: "agy" } } }));
+  for (const invalid of ["", "--preset", "--preset writer", "--preset writer --preset writer task", "--preset=writer task"]) {
+    await fixture.send(invalid);
+    assert.match(fixture.notices.at(-1)!, /Usage: \/delegate/);
   }
-  const fixture = agentFixture();
-  const named = () => fixture.execute({ task: "one", preset: "debugger" });
-  await assert.rejects(named, /requires @delegate debugger/);
+  await fixture.send("--preset missing task");
+  assert.match(fixture.notices.at(-1)!, /unknown preset missing/);
+  fixture.setIdle(false);
+  await fixture.send("Run the task");
+  assert.match(fixture.notices.at(-1)!, /current turn/);
+  fixture.setIdle(true);
+  fixture.setActive([]);
+  await fixture.send("Run the task");
+  assert.match(fixture.notices.at(-1)!, /Enable the delegate tool/);
+  assert.equal(fixture.prompts.length, 0);
+  fixture.setActive(["delegate"]);
+  writeFileSync(path, "broken json");
+  await fixture.send("--preset writer task");
+  assert.match(fixture.notices.at(-1)!, /not valid JSON/);
+  await fixture.send("Run the task.\nKeep it simple.");
+  const text = "/delegate Run the task.\nKeep it simple.";
+  assert.deepEqual(fixture.prompts, [{ text, expand: false }]);
+  fixture.input(text, "extension");
+  assert.match(fixture.start(text), /preset \(current\)/);
+  await assert.rejects(() => fixture.execute({ task: "one", preset: "writer" }), /selected preset is current, not writer/);
+  fixture.settle();
+  assert.equal(fixture.notices.at(-1), "No delegate workers were started.");
+  await fixture.send("--preset current Run the task");
+  assert.equal(fixture.prompts.at(-1)?.text, "/delegate --preset current Run the task");
+});
+
+test("named presets only come from the command and expire after its turn", async (t) => {
+  const { cwd, path } = configFixture(t);
+  writeFileSync(path, JSON.stringify({ presets: { writer: { command: "agy" } } }));
+  const fixture = agentFixture(cwd);
+  const args = "--preset writer Write docs";
+  const prompt = `/delegate ${args}`;
+  const named = () => fixture.execute({ task: "one", preset: "writer" });
+  await assert.rejects(named, /selected preset is current, not writer/);
+  const legacy = "@delegate writer\nWrite docs";
+  fixture.input(legacy);
+  assert.equal(fixture.start(legacy), "");
   fixture.input(prompt, "extension");
   assert.equal(fixture.start(prompt), "");
-  await assert.rejects(named, /requires @delegate debugger/);
-  fixture.input(prompt, "interactive", "steer");
+  await fixture.send(args);
+  fixture.input(prompt, "rpc");
   assert.equal(fixture.start(prompt), "");
-  fixture.input(prompt, "rpc");
+  await fixture.send(args);
+  fixture.input(prompt, "extension", "steer");
+  assert.equal(fixture.start(prompt), "");
+  await fixture.send(args);
+  fixture.input(prompt, "extension");
   assert.equal(fixture.start("Unrelated request"), "");
-  fixture.input(prompt, "rpc");
-  assert.match(fixture.start(prompt), /explicitly allows these delegate presets: debugger, writer/);
-  await assert.rejects(() => fixture.execute({ task: "one", preset: "other" }), /requires @delegate other/);
+  await fixture.send(args);
+  fixture.input(prompt, "extension");
+  assert.match(fixture.start(prompt), /apply the user's selected preset \(writer\) to every worker/);
+  await assert.rejects(() => fixture.execute({ task: "one", preset: "other" }), /selected preset is writer, not other/);
   fixture.settle();
-  await assert.rejects(named, /requires @delegate debugger/);
+  await assert.rejects(named, /selected preset is current, not writer/);
   assert.equal(fixture.start(prompt), "");
 });
 
-test("the tool executes approved commands and never starts a partially valid batch", async (t) => {
-  const cwd = tmp(t);
-  const dir = process.env.PI_CODING_AGENT_DIR;
-  process.env.PI_CODING_AGENT_DIR = cwd;
-  t.after(() => { if (dir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = dir; });
-  writeFileSync(join(cwd, "delegate.json"), JSON.stringify({ presets: {
+test("the command snapshot reaches all workers and a conflicting batch starts none", async (t) => {
+  const { cwd, path } = configFixture(t);
+  writeFileSync(path, JSON.stringify({ presets: {
     writer: { command: process.execPath, args: ["--input-type=module", "--eval", commandFixture, "a literal ; argument"], prompt: "Preset instructions test." },
   } }));
   const fixture = agentFixture(cwd);
-  const prompt = "@delegate writer missing\nRun the named work.";
-  fixture.input(prompt);
+  const args = "--preset writer Run the named work.";
+  const prompt = `/delegate ${args}`;
+  await fixture.send(args);
+  fixture.input(prompt, "extension");
   fixture.start(prompt);
-  const writer = { preset: "writer", task: "normal" };
-  await assert.rejects(() => fixture.execute({ tasks: [writer, { task: "other", preset: "missing" }] }), /unknown preset missing/);
+  await assert.rejects(() => fixture.execute({ tasks: ["normal", { task: "other", preset: "unapproved" }] }), /selected preset is writer, not unapproved/);
   assert.ok(!existsSync(join(cwd, "normal.prompt")));
-  await assert.rejects(() => fixture.execute({ tasks: [writer, { task: "other", preset: "unapproved" }] }), /requires @delegate unapproved/);
-  assert.ok(!existsSync(join(cwd, "normal.prompt")));
-  const result = await fixture.execute({ ...writer, context: "Pass this decision." });
+  writeFileSync(path, "broken json"); // The already-selected preset is fixed for this turn.
+  const result = await fixture.execute({ tasks: ["normal", { task: "other", preset: "writer" }], context: "Pass this decision." });
   assert.equal(result.isError, false);
-  assert.deepEqual(result.structuredContent, [{ ...writer, status: "success", output: "worker stdout: a literal ; argument" }]);
-  const received = readFileSync(join(cwd, "normal.prompt"), "utf8");
-  assert.match(received, /Preset instructions:\nPreset instructions test\./);
-  assert.match(received, /Shared context from the parent:\nPass this decision\./);
-  assert.match(received, /Assigned task:\nnormal$/);
+  assert.deepEqual(result.structuredContent, ["normal", "other"].map((task) => ({
+    task, preset: "writer", status: "success", output: "worker stdout: a literal ; argument",
+  })));
+  for (const task of ["normal", "other"]) {
+    const received = readFileSync(join(cwd, `${task}.prompt`), "utf8");
+    assert.match(received, /Preset instructions:\nPreset instructions test\./);
+    assert.match(received, /Shared context from the parent:\nPass this decision\./);
+    assert.ok(received.endsWith(`Assigned task:\n${task}`));
+  }
+  fixture.settle();
+  assert.deepEqual(fixture.notices, []);
 });
 
 test("the tool card shows shared context, progress, worker status and named presets", () => {
@@ -185,7 +291,7 @@ test("the tool card shows shared context, progress, worker status and named pres
   const full = renderCall(args, theme, { ...ctx, expanded: true }).render(width).map((line) => line.trimEnd()).join("\n");
   assert.match(full, /Use the shared fixtures\.\nDo not modify the existing workspace\./);
 
-  const tasks = normalizeTasks(args);
+  const tasks = normalizeTasks(args, "debugger");
   const renderProgress = (elapsedMs: number, workerStatuses: Progress["workerStatuses"], completed: number, expanded = false) =>
     renderResult({ content: [], details: { completed, total: 2, seconds: 0, elapsedMs, workerStatuses, tasks } },
       { expanded, isPartial: true }, theme, ctx).render(width);
@@ -193,7 +299,7 @@ test("the tool card shows shared context, progress, worker status and named pres
   const next = renderProgress(125, ["success", "running"], 1);
   assert.match(first[0], /⠋ 0\/2 finished/);
   assert.match(next[0], /⠙ 1\/2 finished/);
-  assert.match(next[1], /1\. \[success\] Run the Pi Tiny tests/);
+  assert.match(next[1], /1\. \[success\] \(debugger\) Run the Pi Tiny tests/);
   assert.match(next[2], /2\. \[running\] \(debugger\) Run the BTW tests/);
   assert.ok(next.every((line) => visibleWidth(line) <= width));
   assert.match(renderProgress(250, ["success", "running"], 1, true).join("\n"), /Keep reports out of Git/);

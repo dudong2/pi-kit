@@ -6,7 +6,7 @@
   "type": "module",
   "repository": { "type": "git", "url": "https://github.com/dudong2/pi-kit.git", "directory": "extensions/pi-delegate" },
   "keywords": ["pi-package"],
-  "files": ["pi-delegate.ts", "presets.ts", "worker.ts", "README.md"],
+  "files": ["pi-delegate.ts", "command.ts", "presets.ts", "worker.ts", "README.md"],
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "test": "node --test test/*.test.ts",
