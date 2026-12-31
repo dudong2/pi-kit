@@ -8,6 +8,7 @@ Pi 확장과 앞으로 추가할 리소스를 한곳에서 관리하는 저장�
 | [pi-session-search](extensions/pi-session-search/) | `session_query`로 프로젝트별 세션과 도구 결과 검색 |
 | [pi-btw](extensions/pi-btw/) | `/btw`로 현재 대화와 별개인 곁질문 열기 |
 | [pi-delegate](extensions/pi-delegate/) | `delegate` 도구로 작업을 위임하고, 독립 작업은 현재 Pi 또는 사용자가 선택한 프리셋에서 병렬 실행 |
+| [pi-lsp](extensions/pi-lsp/) | TypeScript/JavaScript, Python, Go의 정의·참조·타입·구현체 탐색 |
 
 ## 설치
 
@@ -28,6 +29,8 @@ node "$HOME/.pi/agent/git/github.com/dudong2/pi-kit/extensions/pi-session-search
 ```
 
 Pi 데이터 위치를 바꿨다면 `pi list`에 표시되는 설치 경로를 사용합니다. 로컬 작업본에서는 저장소 루트에서 `node extensions/pi-session-search/src/cli.ts setup --server-only`를 실행합니다.
+
+`pi-lsp`는 필요한 서버만 실행합니다. 서버가 없는 경우에는 [설치 방법](extensions/pi-lsp/#설치)을 참고하세요.
 
 ## 개발
 

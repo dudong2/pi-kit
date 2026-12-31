@@ -17,7 +17,8 @@
       "./extensions/pi-tiny/src/pi-tiny.ts",
       "./extensions/pi-session-search/pi-session-search.ts",
       "./extensions/pi-btw/src/pi-btw.ts",
-      "./extensions/pi-delegate/pi-delegate.ts"
+      "./extensions/pi-delegate/pi-delegate.ts",
+      "./extensions/pi-lsp/pi-lsp.ts"
     ]
   }
 }
