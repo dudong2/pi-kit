@@ -1,16 +1,16 @@
 {
-  "name": "pi-parallel",
+  "name": "pi-delegate",
   "version": "0.1.0",
   "private": true,
-  "description": "Run independent tasks in parallel using the current Pi model and thinking level.",
+  "description": "Delegate tasks to fresh workers using the current Pi settings or user-selected presets.",
   "type": "module",
-  "repository": { "type": "git", "url": "https://github.com/dudong2/pi-kit.git", "directory": "extensions/pi-parallel" },
+  "repository": { "type": "git", "url": "https://github.com/dudong2/pi-kit.git", "directory": "extensions/pi-delegate" },
   "keywords": ["pi-package"],
-  "files": ["pi-parallel.ts", "README.md"],
+  "files": ["pi-delegate.ts", "presets.ts", "worker.ts", "README.md"],
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "test": "node --test test/*.test.ts",
-    "typecheck": "tsc --noEmit --strict --skipLibCheck --module nodenext --target es2022 --allowImportingTsExtensions pi-parallel.ts test/parallel.test.ts"
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --module nodenext --target es2022 --allowImportingTsExtensions pi-delegate.ts test/*.test.ts"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
@@ -25,6 +25,6 @@
     "typescript": "5.9.3"
   },
   "pi": {
-    "extensions": ["./pi-parallel.ts"]
+    "extensions": ["./pi-delegate.ts"]
   }
 }
