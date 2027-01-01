@@ -7,7 +7,7 @@ import type {
   DocumentSymbol, Hover, InitializeResult, Location, LocationLink, Position, SymbolInformation,
 } from "vscode-languageserver-protocol";
 import { projectRoot, serverSettings, sourceLanguage, type Adapter } from "./adapters.ts";
-import { resolveCommand, type ConfirmInstall } from "./install.ts";
+import { resolveCommand } from "./resolve.ts";
 import { isInside, readSymbols, renderHover, renderLocations, renderSymbols, selectPosition } from "./navigation.ts";
 import { LspServer, RequestTimeout } from "./server.ts";
 
@@ -95,10 +95,10 @@ export class NavigationService {
     this.#idleMs = options.idleMs ?? idleFromEnv();
   }
 
-  query(cwd: string, query: Query, signal?: AbortSignal, confirm?: ConfirmInstall): Promise<string> {
+  query(cwd: string, query: Query, signal?: AbortSignal): Promise<string> {
     const lifetime = signal ? AbortSignal.any([this.#shutdown.signal, signal]) : this.#shutdown.signal;
-    // Serialize requests and installation dialogs; snapshots and positions cannot race a sync.
-    const task = this.#tail.then(() => this.#navigate(cwd, query, lifetime, confirm));
+    // Serialize requests; snapshots and positions cannot race a sync.
+    const task = this.#tail.then(() => this.#navigate(cwd, query, lifetime));
     this.#tail = task.then(() => {}, () => {});
     return task;
   }
@@ -119,7 +119,7 @@ export class NavigationService {
     return stop;
   }
 
-  async #getClient(key: string, adapter: Adapter, root: string, refresh: boolean, signal: AbortSignal, confirm?: ConfirmInstall): Promise<Client> {
+  async #getClient(key: string, adapter: Adapter, root: string, refresh: boolean, signal: AbortSignal): Promise<Client> {
     signal.throwIfAborted();
     const current = this.#clients.get(key);
     if (!refresh && current?.server.alive) {
@@ -131,13 +131,18 @@ export class NavigationService {
     await this.#retire(key);
     signal.throwIfAborted();
     const options = await serverSettings(adapter, root);
-    const command = await this.#command(adapter, confirm, signal);
-    signal.throwIfAborted();
-    // Wait for any older shutdowns before spawning, so the process cap holds even during eviction.
-    await Promise.all(this.#retiring.values());
-    if (this.#clients.size >= MAX_SERVERS) await this.#retire(this.#clients.keys().next().value!);
-    signal.throwIfAborted();
-    const server = new LspServer(root, command, options);
+    const command = await this.#command(adapter, signal);
+    let server: LspServer;
+    try {
+      // Wait for any older shutdowns before spawning, so the process cap holds even during eviction.
+      await Promise.all(this.#retiring.values());
+      if (this.#clients.size >= MAX_SERVERS) await this.#retire(this.#clients.keys().next().value!);
+      signal.throwIfAborted();
+      server = new LspServer(root, command, options);
+    } catch (error) {
+      await command.dispose?.();
+      throw error;
+    }
     const client: Client = { server, capabilities: {}, documents: new Map() };
     this.#clients.set(key, client);
     try {
@@ -146,6 +151,9 @@ export class NavigationService {
       return client;
     } catch (error) {
       await this.#retire(key);
+      if (adapter.id === "java" && !signal.aborted) {
+        throw new Error(`Eclipse JDT LS could not start: ${error instanceof Error ? error.message : String(error)} Check the jdtls launcher and the JDK required by your installed JDT LS.`, { cause: error });
+      }
       throw error;
     }
   }
@@ -177,7 +185,7 @@ export class NavigationService {
     }
   }
 
-  async #navigate(cwd: string, query: Query, signal: AbortSignal, confirm?: ConfirmInstall): Promise<string> {
+  async #navigate(cwd: string, query: Query, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted();
     const root = await realpath(cwd);
     const requested = resolve(cwd, query.file);
@@ -193,7 +201,7 @@ export class NavigationService {
     const serverRoot = await projectRoot(adapter, root, file);
     const key = `${adapter.id}:${serverRoot}`;
     const { action } = query;
-    const client = await this.#getClient(key, adapter, serverRoot, !!query.refresh, signal, confirm);
+    const client = await this.#getClient(key, adapter, serverRoot, !!query.refresh, signal);
     const { capabilities, server } = client;
     const uri = pathToFileURL(file).href;
     const textDocument = { uri };
@@ -205,6 +213,7 @@ export class NavigationService {
       if (action !== "document_symbols" && !capabilities[positionMethods[action][1]]) {
         throw new Error(`The language server does not support ${action}.`);
       }
+      await server.waitForProject(signal);
       await this.#sync(client, uri, languageId, text, lines);
       if (action === "document_symbols" || !position) {
         const result = await server.request<(DocumentSymbol | SymbolInformation)[] | null>("textDocument/documentSymbol", { textDocument }, signal);

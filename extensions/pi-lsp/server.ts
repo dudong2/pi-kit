@@ -9,8 +9,10 @@ import {
 import type { ServerSettings } from "./adapters.ts";
 import { terminateProcessGroup } from "./processes.ts";
 
-export type ServerCommand = { executable: string; args: string[] };
-export type ServerOptions = { settings: ServerSettings; initializationOptions?: ServerSettings; referencesReadyLog?: RegExp };
+export type ServerCommand = { executable: string; args: string[]; env?: NodeJS.ProcessEnv; dispose?: () => Promise<void> };
+export type ServerOptions = {
+  settings: ServerSettings; initializationOptions?: ServerSettings; referencesReadyLog?: RegExp; jdtls?: boolean;
+};
 
 function configuration(settings: ServerSettings, section = ""): unknown {
   let value: unknown = settings;
@@ -30,6 +32,9 @@ export class LspServer {
   readonly #closed: Promise<void>;
   readonly #options: ServerOptions;
   readonly #referencesReady?: Promise<true>;
+  readonly #projectReady?: Promise<void>;
+  readonly #disposeCommand?: () => Promise<void>;
+  #projectImported = false;
   #referenceIndexReported = false;
   #referenceWaitExpired = false;
   #alive = true;
@@ -38,8 +43,9 @@ export class LspServer {
   constructor(root: string, command: ServerCommand, options: ServerOptions) {
     this.root = root;
     this.#options = options;
+    this.#disposeCommand = command.dispose;
     // Own the process group so a hung wrapper cannot leave tsserver behind.
-    this.#child = spawn(command.executable, command.args, { cwd: root, detached: true, stdio: "pipe" });
+    this.#child = spawn(command.executable, command.args, { cwd: root, env: command.env, detached: true, stdio: "pipe" });
     const connection = this.#connection = createProtocolConnection(
       new StreamMessageReader(this.#child.stdout), new StreamMessageWriter(this.#child.stdin),
     );
@@ -69,6 +75,17 @@ export class LspServer {
         });
       });
     }
+    if (options.jdtls) {
+      this.#projectReady = new Promise(resolve => {
+        const subscription = connection.onNotification("language/status", ({ type }: { type: string }) => {
+          if (type === "ServiceReady") {
+            this.#projectImported = true;
+            subscription.dispose();
+            resolve();
+          }
+        });
+      });
+    }
     connection.listen();
   }
 
@@ -88,12 +105,24 @@ export class LspServer {
         textDocument: { documentSymbol: { hierarchicalDocumentSymbolSupport: true } },
       },
     };
-    const { capabilities } = await this.request<InitializeResult>("initialize", params, undefined, 15_000);
+    const { capabilities } = await this.request<InitializeResult>("initialize", params, undefined, this.#options.jdtls ? 30_000 : 15_000);
     if (capabilities.positionEncoding && capabilities.positionEncoding !== "utf-16") {
       throw new Error(`Unsupported LSP position encoding: ${capabilities.positionEncoding}.`);
     }
     await this.notify("initialized", {});
     return capabilities;
+  }
+
+  async waitForProject(signal: AbortSignal): Promise<void> {
+    if (!this.#projectReady || this.#projectImported) return;
+    const timer = new AbortController();
+    try {
+      await Promise.race([this.#projectReady, this.#closed.then(() => {
+        throw new Error("Eclipse JDT LS disconnected while importing the Java project.");
+      }), delay(30_000, undefined, { ref: false, signal: AbortSignal.any([signal, timer.signal]) }).then(() => {
+        throw new RequestTimeout("Eclipse JDT LS is still importing the Java project. Try the lookup again shortly.");
+      })]);
+    } finally { timer.abort(); }
   }
 
   async waitForReferences(signal: AbortSignal): Promise<boolean> {
@@ -136,7 +165,7 @@ export class LspServer {
   }
 
   stop(): Promise<void> {
-    return this.#stopping ??= this.#stop();
+    return this.#stopping ??= this.#stop().finally(() => this.#disposeCommand?.());
   }
 
   async #stop(): Promise<void> {

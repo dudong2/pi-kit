@@ -22,6 +22,11 @@ connection.onRequest("initialize", params => {
 connection.onNotification("initialized", async () => {
   const settings = await connection.sendRequest("workspace/configuration", { items: [{}, { section: "typescript.validate" }] });
   log("configuration", settings);
+  if (mode === "java-ready") {
+    await delay(85);
+    log("java-ready");
+    await connection.sendNotification("language/status", { type: "ServiceReady" });
+  }
 });
 connection.onNotification("textDocument/didOpen", ({ textDocument }: DidOpenTextDocumentParams) => {
   docs.set(textDocument.uri, textDocument.text);

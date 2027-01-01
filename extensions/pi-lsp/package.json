@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "On-demand TypeScript and JavaScript navigation for Pi",
+  "description": "On-demand TypeScript, JavaScript, Python, Go, Java, and C navigation for Pi",
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "test": "node --test test/*.test.ts",

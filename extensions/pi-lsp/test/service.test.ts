@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import piLsp from "../pi-lsp.ts";
 import { boundedList } from "../navigation.ts";
 import { NavigationService } from "../service.ts";
@@ -42,10 +42,11 @@ function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-test("extension registers only lsp and shutdown without starting a server", async () => {
+test("extension registers navigation without setup commands or server startup", async () => {
   const names: string[] = [];
   let shutdown: (() => Promise<void>) | undefined;
   piLsp({
+    registerCommand: () => assert.fail("the extension must not register a setup command"),
     registerTool: (tool: { name: string }) => { names.push(tool.name); },
     on: (event: string, callback: () => Promise<void>) => {
       assert.equal(event, "session_shutdown");
@@ -54,6 +55,19 @@ test("extension registers only lsp and shutdown without starting a server", asyn
   } as unknown as ExtensionAPI);
   assert.deepEqual(names, ["lsp"]);
   await shutdown?.();
+});
+
+test("an untrusted lsp tool call cannot start a language server", async () => {
+  let registered: ToolDefinition | undefined;
+  piLsp({
+    registerCommand() {},
+    registerTool(tool: ToolDefinition) { registered = tool; },
+    on() {},
+  } as unknown as ExtensionAPI);
+  assert.ok(registered);
+  const ctx = { isProjectTrusted: () => false } as ExtensionToolContext;
+  await assert.rejects(registered.execute("untrusted", { action: "document_symbols", file: "main.py" }, undefined, undefined, ctx),
+    /only starts language servers in trusted projects/);
 });
 
 test("only valid source requests start a server; reject escapes, bad positions and ambiguous inputs", async t => {
@@ -177,6 +191,28 @@ test("a first Python references request waits for Pyright source enumeration", a
   assert.match(await service.query(cwd, { action: "references", file: "app.py", line: 1, character: 5 }), /^app\.py:/);
   const events = (await log()).map(e => e.event);
   assert.ok(events.indexOf("python-ready") >= 0 && events.indexOf("python-ready") < events.indexOf("references"));
+});
+
+test("C source and header queries reuse one server without mandatory build flags", async t => {
+  const { cwd, service, log, spawns } = await setup(t);
+  await writeFile(join(cwd, "main.c"), "int greet(void) { return 1; }\n");
+  await writeFile(join(cwd, "main.h"), "int greet(void);\n");
+  for (const file of ["main.c", "main.h"]) {
+    assert.match(await service.query(cwd, { action: "hover", file, line: 1, character: 5 }), /int greet/);
+  }
+  assert.equal(spawns(), 1);
+  const opens = (await log()).filter(e => e.event === "open");
+  assert.deepEqual(opens.map(e => (e.data as { languageId: string }).languageId), ["c", "c"]);
+});
+
+test("Java navigation waits for JDT LS project import", async t => {
+  const { cwd, service, log } = await setup(t, "java-ready");
+  await writeFile(join(cwd, "Main.java"), "class Main {}\n");
+  const result = await service.query(cwd, { action: "hover", file: "Main.java", line: 1, character: 7 });
+  assert.match(result, /class Main/);
+  const events = await log();
+  assert.deepEqual(events.filter(e => ["java-ready", "open", "hover"].includes(e.event)).map(e => e.event), ["java-ready", "open", "hover"]);
+  assert.equal((events.find(e => e.event === "open")?.data as { languageId: string }).languageId, "java");
 });
 
 test("bound location count and output bytes", () => {
