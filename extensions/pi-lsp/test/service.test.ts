@@ -7,9 +7,9 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import piLsp from "../pi-lsp.ts";
-import { boundedList } from "../navigation.ts";
-import { NavigationService } from "../service.ts";
+import piLsp from "../src/pi-lsp.ts";
+import { boundedList } from "../src/navigation.ts";
+import { NavigationService } from "../src/service.ts";
 
 async function setup(t: TestContext, mode = "", idleMs = 5_000) {
   const cwd = await mkdtemp(join(tmpdir(), "pi-lsp-test-"));

@@ -15,10 +15,10 @@
   "pi": {
     "extensions": [
       "./extensions/pi-tiny/src/pi-tiny.ts",
-      "./extensions/pi-session-search/pi-session-search.ts",
+      "./extensions/pi-session-search/src/pi-session-search.ts",
       "./extensions/pi-btw/src/pi-btw.ts",
-      "./extensions/pi-delegate/pi-delegate.ts",
-      "./extensions/pi-lsp/pi-lsp.ts"
+      "./extensions/pi-delegate/src/pi-delegate.ts",
+      "./extensions/pi-lsp/src/pi-lsp.ts"
     ],
     "skills": ["./skills/aside"]
   }

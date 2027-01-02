@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test, type TestContext } from "node:test";
-import { projectRoot, serverSettings, sourceLanguage } from "../adapters.ts";
-import { javaCommand } from "../java.ts";
-import { resolveCommand } from "../resolve.ts";
+import { projectRoot, serverSettings, sourceLanguage } from "../src/adapters.ts";
+import { javaCommand } from "../src/java.ts";
+import { resolveCommand } from "../src/resolve.ts";
 
 function env(t: TestContext, values: Record<string, string | undefined>) {
   const previous = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));

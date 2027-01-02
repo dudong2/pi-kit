@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext, ExtensionCommandContext, InputEvent, Theme, ToolDefinition, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider, visibleWidth, type AutocompleteProvider } from "@earendil-works/pi-tui";
-import delegate, { buildWorkers } from "../pi-delegate.ts";
-import { loadPresets, normalizeTasks, resolvePreset } from "../presets.ts";
-import { runTasks, selectWorkerTools, workerArgs, type Progress, type Selection } from "../worker.ts";
+import delegate, { buildWorkers } from "../src/pi-delegate.ts";
+import { loadPresets, normalizeTasks, resolvePreset } from "../src/presets.ts";
+import { runTasks, selectWorkerTools, workerArgs, type Progress, type Selection } from "../src/worker.ts";
 
 const selection: Selection = { provider: "example", model: "sample/model", api: "openai-responses", thinking: "high", tools: ["read", "write"] };
 

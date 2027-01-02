@@ -7,7 +7,7 @@ One Pi tool and an optional `/delegate` command for delegating a task or running
 Requires Pi 1.12 or newer and a working Pi model login. From this directory:
 
 ```sh
-pi -e ./pi-delegate.ts
+pi -e ./src/pi-delegate.ts
 ```
 
 To keep it loaded, follow the [Pi Kit installation instructions](../../README.md). This replaces `pi-parallel` in Pi Kit: remove old standalone extension registrations and use `/delegate` instead of `/parallel`.
