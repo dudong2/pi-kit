@@ -10,6 +10,14 @@ Pi 확장과 앞으로 추가할 리소스를 한곳에서 관리하는 저장�
 | [pi-delegate](extensions/pi-delegate/) | `/delegate` 명령이나 `delegate` 도구로 작업을 위임하고, 독립 작업은 병렬 실행 |
 | [pi-lsp](extensions/pi-lsp/) | TypeScript/JavaScript, Python, Go, Java, C의 정의·참조·타입·구현체 탐색 |
 
+## 스킬
+
+- [aside](skills/aside/SKILL.md): 일반 웹 탐색, 페이지 직접 확인, Ultrabrowse 심층 조사를 한 스킬에서 처리합니다. `/skill:aside <요청>`은 일반 탐색, `/skill:aside --deep-research <요청>`은 명시적인 심층 조사입니다. 일반 탐색 중 근거가 부족하더라도 사용자 요청 없이 심층 모드로 올리지 않습니다. 로컬 Aside에서 주간 Pro 크레딧을 먼저 사용하고, 잔액이 0으로 확인되면 연결된 ChatGPT 구독으로 전환합니다. 일반 탐색은 GPT-6.2 Sol / Medium, 심층 조사는 GPT-6.3 Astra / Ultrabrowse를 사용하며, 전환 시에도 모델과 모드는 그대로입니다. 백그라운드 작업용 라이트 모델은 Aside 앱 설정을 유지합니다. `aside exec`에는 라이트 모델이나 제공자를 작업별로 고정하는 옵션이 없고, 페이지를 직접 확인하는 `aside repl`에는 모델 선택이 필요 없습니다.
+
+`aside` 스킬은 설치된 CLI의 `aside guide`를 따르므로 별도 `aside-browser` 스킬이나 MCP 연결이 필요 없습니다. 이전 `/skill:deep-research`와 `/skill:aside-web` 호출은 `/skill:aside`로 바꾸세요. 외부 `aside-browser`가 설치된 환경은 `/skill:aside` 로딩을 확인한 뒤 기존 스킬을 제거해도 됩니다.
+
+크레딧 조회 실패·알 수 없는 CLI 응답·일반 실행 오류는 소진으로 처리하지 않습니다. Pro 크레딧과 유료 Add-on 잔액이 모두 있으면 Aside가 실행 중 Add-on을 소모할 수 있어 자동 라우팅을 중지합니다. 시작한 작업은 자동 재실행하지 않습니다.
+
 ## 설치
 
 Pi 1.12 이상과 Node.js 22.19 이상이 필요합니다.

@@ -9,7 +9,7 @@
   "workspaces": ["extensions/*"],
   "scripts": {
     "build": "npm run build --workspace @dudong2/pi-session-search",
-    "test": "npm test --workspaces",
+    "test": "npm test --workspaces && node --test skills/aside/test/*.test.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "pi": {
@@ -19,6 +19,7 @@
       "./extensions/pi-btw/src/pi-btw.ts",
       "./extensions/pi-delegate/pi-delegate.ts",
       "./extensions/pi-lsp/pi-lsp.ts"
-    ]
+    ],
+    "skills": ["./skills/aside"]
   }
 }
