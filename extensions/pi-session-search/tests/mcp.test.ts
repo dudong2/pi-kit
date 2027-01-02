@@ -94,7 +94,7 @@ test("stdio MCP searches indexed history in the launch project", {
   assert.deepEqual(required, ["mode"]);
   assert.deepEqual(properties.mode.enum, ["search", "around", "output"]);
   assert.equal(properties.text.maxLength, 300);
-  assert.equal(properties.limit.maximum, 20);
+  assert.match(properties.limit.description, /text search results.*Ignored.*outputRef/);
   assert.equal(properties.before.maximum, 6);
   assert.equal(properties.includeTools.type, "boolean");
   assert.equal(properties.ref.properties.messageId.maxLength, 160);
@@ -326,6 +326,10 @@ test("shared MCP stores Pi sessions and tool output and reuses a marker from ano
   assert.equal(output.output.text, "shared tool output\npassword=[REDACTED]");
   assert.ok(!Object.hasOwn(output.output, "harness"));
   assert.equal(output.output.isError, true);
+  assert.deepEqual(
+    await run(["query"], { mode: "output", outputRef, limit: 1 }, moved),
+    output,
+  );
   const searchOutput = await run(
     ["query"],
     { mode: "output", text: "tool output" },
@@ -361,7 +365,7 @@ test("shared MCP stores Pi sessions and tool output and reuses a marker from ano
   ]);
 
   const archivedLog = join(cwd, "archive-test.jsonl");
-  const archivedText = `${"line from a recorded result\n".repeat(2800)}SHARED_ARCHIVE_TAIL`;
+  const archivedText = `shared tool output\n${"line from a recorded result\n".repeat(2800)}SHARED_ARCHIVE_TAIL`;
   assert.ok(Buffer.byteLength(archivedText) > 64 * 1024);
   const archivedCall = "call_shared_archive|fc_shared_archive";
   const row = (id: string, parentId: string | null, message: object) => ({ type: "message", id, parentId, timestamp: at, message });
@@ -383,6 +387,25 @@ test("shared MCP stores Pi sessions and tool output and reuses a marker from ano
   assert.ok(stored.preview.length < archivedText.length);
   const archivedHits = await run(["query"], { mode: "output", text: "SHARED_ARCHIVE_TAIL" }, moved);
   assert.deepEqual(archivedHits.outputs.map((hit: { outputRef: unknown }) => hit.outputRef), [stored.outputRef]);
+  const archivedPage = await run(["query"], { mode: "output", outputRef: stored.outputRef }, moved);
+  const offset = archivedPage.output.nextOffset;
+  assert.ok(offset > 0);
+  const archivedNext = await run(
+    ["query"],
+    { mode: "output", outputRef: stored.outputRef, offset, limit: 11000 },
+    moved,
+  );
+  assert.equal(archivedNext.output.offset, offset);
+  assert.ok(archivedNext.output.nextOffset > offset);
+  assert.equal(archivedNext.output.text, archivedText.slice(offset, archivedNext.output.nextOffset));
+  const outputSearch = { mode: "output", text: "shared tool output" };
+  assert.equal((await run(["query"], outputSearch, moved)).outputs.length, 2);
+  assert.equal((await run(["query"], { ...outputSearch, limit: 1 }, moved)).outputs.length, 1);
+  await assertRejected(
+    MCP.tools.query,
+    { ...outputSearch, project: selection.project, limit: 21 },
+    /query limit is out of range/,
+  );
   const archivedTail = await run(["query"], { mode: "output", outputRef: stored.outputRef, offset: archivedText.length - 60 }, moved);
   assert.equal(archivedTail.output.text, archivedText.slice(-60));
   assert.equal(existsSync(join(clientState, "projects")), false);

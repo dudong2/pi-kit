@@ -32,8 +32,12 @@ const query = z.strictObject(
       String: ({ minLength, maxLength, description }) =>
         z.string().min(minLength).max(maxLength).meta({ description }),
       Boolean: ({ description }) => z.boolean().meta({ description }),
-      Integer: ({ minimum, maximum, description }) =>
-        z.number().int().min(minimum).max(maximum).meta({ description }),
+      Integer: ({ minimum, maximum, description }) => {
+        let schema = z.number().int();
+        if (minimum !== undefined) schema = schema.min(minimum);
+        if (maximum !== undefined) schema = schema.max(maximum);
+        return schema.meta({ description });
+      },
       Object: (fields, { description }) =>
         z.strictObject(fields).meta({ description }),
       Optional: (schema) => schema.optional(),

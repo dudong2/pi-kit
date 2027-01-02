@@ -311,7 +311,9 @@ function parseQuery(input: unknown): Query {
   }
   if (
     q.mode === "output" &&
-    Object.keys(q).every((key) => ["mode", "outputRef", "offset"].includes(key))
+    Object.keys(q).every((key) =>
+      ["mode", "outputRef", "offset", "limit"].includes(key),
+    )
   ) {
     const ref = object(q.outputRef);
     if (

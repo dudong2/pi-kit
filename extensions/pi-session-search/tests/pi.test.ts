@@ -377,7 +377,7 @@ test("Pi replaces large shell output after it can be searched and read in pages"
   let restored = "";
   let offset: number | null = 0;
   while (offset !== null) {
-    const page = await fromOther({ mode: "output", outputRef: mediumRef, offset });
+    const page = await fromOther({ mode: "output", outputRef: mediumRef, offset, limit: 11000 });
     restored += page.output.text;
     offset = page.output.nextOffset;
   }
