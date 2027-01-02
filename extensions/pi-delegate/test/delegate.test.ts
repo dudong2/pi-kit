@@ -3,11 +3,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, ExtensionCommandContext, InputEvent, Theme, ToolDefinition, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider, visibleWidth, type AutocompleteProvider } from "@earendil-works/pi-tui";
-import delegate, { buildWorkers } from "../src/pi-delegate.ts";
-import { loadPresets, normalizeTasks, resolvePreset } from "../src/presets.ts";
-import { runTasks, selectWorkerTools, workerArgs, type Progress, type Selection } from "../src/worker.ts";
+import delegate, { buildWorkers } from "../index.ts";
+import { loadPresets, normalizeTasks, resolvePreset } from "../presets.ts";
+import { runTasks, selectWorkerTools, workerArgs, type Progress, type Selection } from "../worker.ts";
 
 const selection: Selection = { provider: "example", model: "sample/model", api: "openai-responses", thinking: "high", tools: ["read", "write"] };
 
@@ -96,7 +97,7 @@ test("inherits active core tools and only the installed session_query extension"
   const search = join(tmpdir(), "session-search", "index.ts");
   const tools = [tool("read", "builtin:read"), tool("write", "builtin:write"), tool("bash", "builtin:bash"),
     tool("edit", join(tmpdir(), "custom-edit.ts"), "local"), tool("session_query", search, "local"),
-    tool("delegate", join(tmpdir(), "pi-delegate.ts"), "local"), tool("tool_search", "builtin:tool_search")];
+    tool("delegate", fileURLToPath(new URL("../index.ts", import.meta.url)), "local"), tool("tool_search", "builtin:tool_search")];
   assert.deepEqual(selectWorkerTools(["read", "write", "edit", "delegate", "tool_search", "session_query"], tools),
     { names: ["read", "write", "session_query"], searchExtension: search });
   assert.deepEqual(selectWorkerTools(["read"], tools), { names: ["read"], searchExtension: undefined });
@@ -113,7 +114,7 @@ test("builds isolated Pi arguments and selects exact models and thinking levels"
   assert.equal(value("--model"), "sample/model");
   assert.equal(value("--thinking"), "high");
   assert.equal(value("--tools"), "write,session_query");
-  assert.ok(value("--extension").endsWith("pi-delegate.ts"));
+  assert.equal(value("--extension"), fileURLToPath(new URL("../index.ts", import.meta.url)));
   assert.equal(args[args.lastIndexOf("--extension") + 1], search);
   assert.ok(workerArgs({ ...selection, tools: [] }).includes("--no-tools"));
 

@@ -4,7 +4,7 @@ An OMP-style inline side-question panel for Pi. The main editor stays visible un
 
 ## Install
 
-Follow the [Pi Kit installation instructions](../../README.md) with Pi 1.12 or newer, then run `/reload` in an open Pi session. To try just this extension, run `pi -e ./src/pi-btw.ts` from this directory.
+Follow the [Pi Kit installation instructions](../../README.md) with Pi 1.12 or newer, then run `/reload` in an open Pi session. To try just this extension, run `pi -e ./index.ts` from this directory.
 
 ## Use it
 

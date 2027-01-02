@@ -29,5 +29,5 @@ For a conversation-first transcript, set `"hideThinkingBlock": true` in `~/.pi/a
 
 ```sh
 npm test
-pi -e ./src/pi-tiny.ts
+pi -e ./index.ts
 ```

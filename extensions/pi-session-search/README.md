@@ -17,7 +17,7 @@ macOS에서 이 명령은 Pi 패키지 설정을 건드리지 않고 공용 MCP 
 
 ### 개발과 CLI
 
-이 확장만 시험하려면 저장소 루트에서 `pi -e ./extensions/pi-session-search/src/pi-session-search.ts`를 실행합니다. 아래의 `pi-session-search` 명령은 저장소 루트에서 `node extensions/pi-session-search/dist/cli.js`로 실행할 수 있습니다.
+이 확장만 시험하려면 저장소 루트에서 `pi -e ./extensions/pi-session-search/index.ts`를 실행합니다. 아래의 `pi-session-search` 명령은 저장소 루트에서 `node extensions/pi-session-search/dist/cli.js`로 실행할 수 있습니다.
 
 ## 사용
 

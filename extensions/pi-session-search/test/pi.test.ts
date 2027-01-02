@@ -21,7 +21,7 @@ import {
 } from "../src/projects.ts";
 
 const entry = fileURLToPath(
-  new URL("../src/pi-session-search.ts", import.meta.url),
+  new URL("../index.ts", import.meta.url),
 );
 
 async function fixture(t: TestContext) {

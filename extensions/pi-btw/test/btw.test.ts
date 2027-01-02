@@ -7,10 +7,10 @@ import { test } from "node:test";
 import { createAssistantMessageEventStream, type AssistantMessageEventStream, type AssistantMessage, type Context, type Message, type SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { initTheme, type ExtensionAPI, type ExtensionCommandContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth, type Component, type Focusable, type TUI } from "@earendil-works/pi-tui";
-import { pairToolHistory, type Turn } from "../src/conversation.ts";
-import { BtwHistoryStore } from "../src/history.ts";
-import { BtwPanel } from "../src/panel.ts";
-import extension from "../src/pi-btw.ts";
+import { pairToolHistory, type Turn } from "../conversation.ts";
+import { BtwHistoryStore } from "../history.ts";
+import extension from "../index.ts";
+import { BtwPanel } from "../panel.ts";
 
 initTheme("dark", false);
 const theme = { fg: (_color: string, text: string) => text } as Theme;

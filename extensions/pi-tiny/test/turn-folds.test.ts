@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import { collectTurnFolds } from "../src/turn-folds.ts";
+import { collectTurnFolds } from "../turn-folds.ts";
 
 const text = (value: string) => ({ type: "text", text: value });
 const thinking = (value: string) => ({ type: "thinking", thinking: value });

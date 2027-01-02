@@ -1,17 +1,17 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type TSchema, Type } from "typebox";
-import { MCP, PREVIOUS, QUERY, TOOL_OUTPUT } from "./constants.ts";
+import { MCP, PREVIOUS, QUERY, TOOL_OUTPUT } from "./src/constants.ts";
 import {
   configureProject,
   queryTool,
   searchSession,
-} from "./extension-shared.ts";
-import { indexWarnings } from "./index-warnings.ts";
-import { resolveScope, type Scope, stateDirectory } from "./projects.ts";
-import { queryParameters } from "./query-parameters.ts";
-import { savePiTranscript, saveToolOutput, storedToolTimeline } from "./shared-index.ts";
-import { sensitiveToolInput } from "./timeline-contract.ts";
-import { isLargeToolOutput, prepareToolOutput } from "./tool-outputs.ts";
+} from "./src/extension-shared.ts";
+import { indexWarnings } from "./src/index-warnings.ts";
+import { resolveScope, type Scope, stateDirectory } from "./src/projects.ts";
+import { queryParameters } from "./src/query-parameters.ts";
+import { savePiTranscript, saveToolOutput, storedToolTimeline } from "./src/shared-index.ts";
+import { sensitiveToolInput } from "./src/timeline-contract.ts";
+import { isLargeToolOutput, prepareToolOutput } from "./src/tool-outputs.ts";
 
 async function indexCompletedPiSession(
   ctx: ExtensionContext,

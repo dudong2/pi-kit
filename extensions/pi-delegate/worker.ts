@@ -8,7 +8,7 @@ import type { Task } from "./presets.ts";
 
 const WORKER_ENV = "PI_DELEGATE_WORKER";
 const CORE_TOOLS = new Set(["read", "grep", "find", "ls", "edit", "write", "bash", "powershell"]);
-const EXTENSION_PATH = fileURLToPath(new URL("./pi-delegate.ts", import.meta.url));
+const EXTENSION_PATH = fileURLToPath(new URL("./index.ts", import.meta.url));
 const OUTPUT_LIMIT = 32_768;
 export const PROGRESS_INTERVAL_MS = 125;
 

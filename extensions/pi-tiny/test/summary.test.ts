@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resultText, summarizeResult, toolOutcome, toolTarget } from "../src/summary.ts";
+import { resultText, summarizeResult, toolOutcome, toolTarget } from "../summary.ts";
 
 function summary(name: string, text: string, details?: unknown, args = {}, isError = false, isPartial = false) {
   return summarizeResult(name, args, { content: [{ type: "text", text }], details }, { isError, isPartial });

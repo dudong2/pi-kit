@@ -44,7 +44,7 @@ Pi 데이터 위치를 바꿨다면 `pi list`에 표시되는 설치 경로를 �
 
 `pi config`에서 `pi-kit` 아래 원하는 확장이나 스킬을 선택해 Space로 켜거나 끕니다. 기본값은 개인 설정이며, 프로젝트에서만 바꾸려면 `pi config --local`을 실행합니다. 변경 후 열린 세션에서는 `/reload`를 실행합니다.
 
-설정 파일에 진입점 경로를 직접 지정했다면 `pi-delegate`, `pi-lsp`, `pi-session-search`의 기존 경로에 `src/`를 추가하세요. 예를 들어 `-extensions/pi-lsp/pi-lsp.ts`는 `-extensions/pi-lsp/src/pi-lsp.ts`로 바꿉니다. `pi config`에서 저장한 기존 경로 필터에도 같은 변경이 필요합니다.
+기존 진입점 경로로 저장된 필터(직접 편집하거나 `pi config`에서 저장한 항목)가 있다면 `index.ts` 경로로 바꿉니다. 예를 들어 `-extensions/pi-lsp/src/pi-lsp.ts`는 `-extensions/pi-lsp/index.ts`로 바꿉니다.
 
 ## 개발
 
@@ -53,4 +53,4 @@ npm test
 npm run typecheck
 ```
 
-각 확장의 소스와 Pi 진입점은 `extensions/<이름>/src/`에, 테스트는 `extensions/<이름>/test/`에 둡니다. 진입점은 `src/<이름>.ts`로 이름을 맞추고 루트 및 각 확장의 `package.json`에서 `pi.extensions`에 등록합니다. 스킬이나 테마를 추가할 때는 루트 `skills/` 또는 `themes/`와 해당 `pi` 매니페스트 항목을 사용합니다. 세션 원본, 검색 인덱스, 로컬 프로젝트 마커는 저장소에 넣지 않습니다.
+각 확장의 진입점은 `extensions/<이름>/index.ts`, 테스트는 `extensions/<이름>/test/`에 둡니다. 작은 확장의 보조 파일은 `index.ts` 옆에 두고, `pi-session-search`의 CLI와 라이브러리는 기존 `src/`에 유지합니다. 진입점은 루트 및 각 확장의 `package.json`에서 `pi.extensions`에 등록합니다. 스킬이나 테마를 추가할 때는 루트 `skills/` 또는 `themes/`와 해당 `pi` 매니페스트 항목을 사용합니다. 세션 원본, 검색 인덱스, 로컬 프로젝트 마커는 저장소에 넣지 않습니다.

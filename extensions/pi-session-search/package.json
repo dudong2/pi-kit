@@ -10,6 +10,7 @@
     "access": "public"
   },
   "files": [
+    "index.ts",
     "dist",
     "src",
     "THIRD_PARTY_NOTICES"
@@ -24,7 +25,7 @@
   },
   "pi": {
     "extensions": [
-      "./src/pi-session-search.ts"
+      "./index.ts"
     ]
   },
   "scripts": {
